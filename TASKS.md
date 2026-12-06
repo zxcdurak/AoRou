@@ -69,7 +69,8 @@ Do not develop a custom driver in M1.
 - [x] Build Inspector
 - [x] Build device picker backed by Windows endpoint discovery
 - [x] Add meters and signal activity (demo state)
-- [x] Implement keyboard shortcuts
+- [x] Add right-click menus for canvas and nodes
+- [x] Implement undo/redo, Ctrl+A, Ctrl+D, Delete/Backspace, and Escape shortcuts
 - [ ] Add project save/load actions
 - [ ] Add operational diagnostics panel
 

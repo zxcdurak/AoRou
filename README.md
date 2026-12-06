@@ -56,9 +56,11 @@ The application consists of three layers:
 
 - 12 available node types across Sources, Processing, Routing, and Outputs
 - Frontend mono/stereo connection validation (mono→stereo requires Channel Mapper)
-- Undo/redo, zoom/pan, fit view, and node selection
+- Undo/redo, zoom/pan, fit view, multi-selection, and node selection
+- Right-click menus on the canvas and nodes
+- Ctrl+A select all, Ctrl+D duplicate, Delete/Backspace remove, Escape clear selection
 - Editable Gain and EQ settings in frontend state
-- Connection validation with error messages
+- Connection validation with channel-specific error messages
 - Demo workspace: Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 - Windows endpoint discovery and assignment work in the Tauri desktop app; assignment stays in memory
 - No audio capture/rendering, live metering, or project persistence yet

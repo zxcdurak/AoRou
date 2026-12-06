@@ -26,7 +26,7 @@ function Workspace() {
   const [libraryWidth, setLibraryWidth] = useState(304);
   const [inspectorWidth, setInspectorWidth] = useState(394);
   const [zoom, setZoom] = useState(1);
-  const [menu, setMenu] = useState<{ x: number; y: number; flow: { x: number; y: number } } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; flow: { x: number; y: number }; nodeId: string | null; edgeId: string | null } | null>(null);
   const canvasRef = useRef<HTMLElement>(null);
   const { screenToFlowPosition, zoomIn, zoomOut, setViewport } = useReactFlow();
   const centerGraph = useCallback(() => {
@@ -54,6 +54,55 @@ function Workspace() {
     commit({ ...graphRef.current, nodes: [...graphRef.current.nodes.map((item) => ({ ...item, selected: false })), node] });
     setSelectedId(node.id); setNotice(`${node.data.label} added to graph`); setMenu(null);
   }, [commit, screenToFlowPosition]);
+  const selectAll = useCallback(() => {
+    const next = { nodes: graphRef.current.nodes.map((node) => ({ ...node, selected: true })), edges: graphRef.current.edges.map((edge) => ({ ...edge, selected: true })) };
+    graphRef.current = next; setGraph(next); setSelectedId(next.nodes[0]?.id ?? null); setMenu(null);
+  }, []);
+  const clearSelection = useCallback(() => {
+    const next = { nodes: graphRef.current.nodes.map((node) => ({ ...node, selected: false })), edges: graphRef.current.edges.map((edge) => ({ ...edge, selected: false })) };
+    graphRef.current = next; setGraph(next); setSelectedId(null); setMenu(null);
+  }, []);
+  const deleteSelected = useCallback(() => {
+    const selectedIds = new Set(graphRef.current.nodes.filter((node) => node.selected || node.id === selectedId).map((node) => node.id));
+    if (!selectedIds.size) { setMenu(null); return; }
+    commit({ nodes: graphRef.current.nodes.filter((node) => !selectedIds.has(node.id)), edges: graphRef.current.edges.filter((edge) => !selectedIds.has(edge.source) && !selectedIds.has(edge.target)) });
+    setSelectedId(null); setMenu(null); setNotice(`${selectedIds.size} node${selectedIds.size === 1 ? '' : 's'} removed`);
+  }, [commit, selectedId]);
+  const duplicateSelected = useCallback(() => {
+    const current = graphRef.current;
+    const selected = current.nodes.filter((node) => node.selected || node.id === selectedId);
+    if (!selected.length) { setMenu(null); return; }
+    const ids = new Map<string, string>();
+    const copies = selected.map((node) => {
+      const id = `node-${nextId.current++}`;
+      ids.set(node.id, id);
+      return { ...node, id, selected: true, position: { x: node.position.x + 36, y: node.position.y + 36 }, data: { ...node.data, number: Number(id.slice(5)), bands: node.data.bands?.map((band) => ({ ...band })) } };
+    });
+    const copiedEdges = current.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)).map((edge) => ({ ...edge, id: `edge-${ids.get(edge.source)}-${ids.get(edge.target)}`, source: ids.get(edge.source)!, target: ids.get(edge.target)!, selected: false }));
+    commit({ nodes: [...current.nodes.map((node) => ({ ...node, selected: false })), ...copies], edges: [...current.edges.map((edge) => ({ ...edge, selected: false })), ...copiedEdges] });
+    setSelectedId(copies[0].id); setMenu(null); setNotice(`${copies.length} node${copies.length === 1 ? '' : 's'} duplicated`);
+  }, [commit, selectedId]);
+  const deleteEdge = useCallback((edgeId: string) => {
+    commit({ ...graphRef.current, edges: graphRef.current.edges.filter((edge) => edge.id !== edgeId) });
+    setMenu(null); setNotice('Connection removed');
+  }, [commit]);
+  const openContextMenu = (event: MouseEvent | React.MouseEvent<Element, MouseEvent>, nodeId: string | null, edgeId: string | null = null) => {
+    event.preventDefault();
+    const bounds = canvasRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    if (nodeId) {
+      const clicked = graphRef.current.nodes.find((node) => node.id === nodeId);
+      if (clicked && !clicked.selected) {
+        const next = { ...graphRef.current, nodes: graphRef.current.nodes.map((node) => ({ ...node, selected: node.id === nodeId })), edges: graphRef.current.edges.map((edge) => ({ ...edge, selected: false })) };
+        graphRef.current = next; setGraph(next);
+      }
+      setSelectedId(nodeId);
+    } else if (edgeId) {
+      const next = { ...graphRef.current, nodes: graphRef.current.nodes.map((node) => ({ ...node, selected: false })), edges: graphRef.current.edges.map((edge) => ({ ...edge, selected: edge.id === edgeId })) };
+      graphRef.current = next; setGraph(next); setSelectedId(null);
+    }
+    setMenu({ x: Math.max(8, Math.min(event.clientX - bounds.left, bounds.width - 228)), y: Math.max(8, Math.min(event.clientY - bounds.top, bounds.height - 400)), flow: screenToFlowPosition({ x: event.clientX, y: event.clientY }), nodeId, edgeId });
+  };
   const changeData = useCallback((id: string, patch: Partial<GraphData>) => {
     commit({ ...graphRef.current, nodes: graphRef.current.nodes.map((node) => node.id === id ? { ...node, data: { ...node.data, ...patch } } : node) });
     setNotice('Configuration changed · Editor only');
@@ -85,9 +134,14 @@ function Workspace() {
   const onDrop = useCallback((event: React.DragEvent) => { event.preventDefault(); const kind = event.dataTransfer.getData('application/aurou-node') as Kind; if (!descriptors.some((item) => item.kind === kind)) return; addNode(kind, screenToFlowPosition({ x: event.clientX, y: event.clientY })); }, [addNode, screenToFlowPosition]);
   const onKeyDown = useCallback((event: KeyboardEvent) => {
     if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable="true"]')) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
-  }, [undo, redo]);
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
+    else if (modifier && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
+    else if (modifier && event.key.toLowerCase() === 'a') { event.preventDefault(); selectAll(); }
+    else if (modifier && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelected(); }
+    else if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelected(); }
+    else if (event.key === 'Escape') { event.preventDefault(); clearSelection(); }
+  }, [undo, redo, selectAll, duplicateSelected, deleteSelected, clearSelection]);
   useEffect(() => { window.addEventListener('keydown', onKeyDown); return () => window.removeEventListener('keydown', onKeyDown); }, [onKeyDown]);
   useEffect(() => {
     const area = canvasRef.current;
@@ -117,13 +171,13 @@ function Workspace() {
     {libraryOpen && <aside className="library" aria-label="Node library"><div className="panel-header"><h2 className="panel-title">Node library</h2><span className="panel-count">{descriptors.length} nodes</span></div><div className="search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search nodes" aria-label="Search nodes" /></div><div className="library-list">{categories.map((category) => { const items = descriptors.filter((item) => item.category === category && item.label.toLowerCase().includes(query.toLowerCase().trim())); return items.length > 0 && <section className="library-category" key={category}><div className="category-heading"><span>{category}</span><span>{String(items.length).padStart(2, '0')}</span></div>{items.map((item) => <button className="library-item" key={item.kind} onClick={() => addNode(item.kind)} draggable onDragStart={(event) => { event.dataTransfer.setData('application/aurou-node', item.kind); event.dataTransfer.effectAllowed = 'copy'; }} title={`Add ${item.label} to graph`}><span className={`category-square ${category.toLowerCase()}`} /><span>{item.label}</span><span className="library-plus">+</span></button>)}</section>; })}{!descriptors.some((item) => item.label.toLowerCase().includes(query.toLowerCase().trim())) && <p className="empty-search">No matching nodes</p>}</div><div className="library-foot">Click or drag a node onto the canvas</div></aside>}
     {libraryOpen && <div className="resize-handle resize-left" role="separator" aria-label="Resize node library" onPointerDown={(event) => resize('left', event)} />}
     <main ref={canvasRef} className="canvas-area" aria-label="Audio routing graph" onDrop={onDrop} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}>
-      <ReactFlow nodes={graph.nodes} edges={graph.edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={isValidConnection} onConnectEnd={(_, state) => { if (!state.isValid && state.fromNode && state.toNode) setNotice('Incompatible ports or connection. Check channel type, occupied input, and route direction'); }} onNodeDragStart={() => { past.current.push(copyGraph(graphRef.current)); future.current = []; }} onNodeDragStop={() => setRevision((value) => value + 1)} onNodeClick={(_, node) => setSelectedId(node.id)} onPaneClick={() => { setSelectedId(null); setMenu(null); }} onSelectionChange={({ nodes }) => { if (nodes.length) setSelectedId(nodes[0].id); }} onPaneContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, flow: screenToFlowPosition({ x: event.clientX, y: event.clientY }) }); }} onMoveEnd={(_, viewport) => setZoom(viewport.zoom)} onInit={() => requestAnimationFrame(centerGraph)} minZoom={0.35} maxZoom={1.7} panOnDrag={[1, 2]} selectionOnDrag deleteKeyCode={['Backspace', 'Delete']} multiSelectionKeyCode={['Shift', 'Control']} defaultEdgeOptions={{ type: 'smoothstep' }}>
+      <ReactFlow nodes={graph.nodes} edges={graph.edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={isValidConnection} onConnectEnd={(_, state) => { if (!state.isValid && state.fromNode) { const error = state.toNode ? connectionError(graphRef.current, state.fromNode.id, state.toNode.id, state.fromHandle.id ?? null, state.toHandle?.id ?? null) : null; setNotice(error ?? 'Drop onto a compatible input. Mono microphone output needs a Channel Mapper before stereo nodes.'); } }} onNodeDragStart={() => { past.current.push(copyGraph(graphRef.current)); future.current = []; }} onNodeDragStop={() => setRevision((value) => value + 1)} onNodeClick={(_, node) => setSelectedId(node.id)} onPaneClick={() => { setSelectedId(null); setMenu(null); }} onSelectionChange={({ nodes }) => setSelectedId(nodes[0]?.id ?? null)} onPaneContextMenu={(event) => openContextMenu(event, null)} onNodeContextMenu={(event, node) => openContextMenu(event, node.id)} onEdgeContextMenu={(event, edge) => openContextMenu(event, null, edge.id)} onMoveEnd={(_, viewport) => setZoom(viewport.zoom)} onInit={() => requestAnimationFrame(centerGraph)} minZoom={0.35} maxZoom={1.7} panOnDrag={[1]} selectionOnDrag deleteKeyCode={['Backspace', 'Delete']} multiSelectionKeyCode={['Shift', 'Control']} defaultEdgeOptions={{ type: 'smoothstep' }}>
         <Background variant={BackgroundVariant.Dots} gap={25} size={1} color="#343434" />
       </ReactFlow>
       <div className="canvas-caption">Route workspace <span>/</span> Editor preview</div>
       <div className="canvas-controls"><button onClick={() => zoomOut()} aria-label="Zoom out">−</button><span>{Math.round(zoom * 100)}%</span><button onClick={() => zoomIn()} aria-label="Zoom in">+</button><span className="toolbar-divider" /><button onClick={centerGraph}>Fit view</button></div>
       <div className="canvas-legend"><span><i className="legend-mono" />Mono</span><span><i className="legend-stereo" />Stereo</span></div>
-      {menu && <div className="context-menu" style={{ left: menu.x - (libraryOpen ? libraryWidth : 0), top: menu.y - 64 }} role="menu"><div>Add node</div>{descriptors.slice(0, 6).map((item) => <button role="menuitem" key={item.kind} onClick={() => addNode(item.kind, menu.flow)}>{item.label}</button>)}<button role="menuitem" onClick={() => setMenu(null)}>Cancel</button></div>}
+      {menu && <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu" aria-label="Graph context menu" onContextMenu={(event) => event.preventDefault()}><div className="context-heading">Canvas</div><button role="menuitem" onClick={selectAll}>Select all nodes <span>Ctrl+A</span></button><button role="menuitem" onClick={() => { centerGraph(); setMenu(null); }}>Fit view</button>{menu.edgeId ? <><div className="context-heading">Connection</div><button role="menuitem" onClick={() => deleteEdge(menu.edgeId!)}>Remove connection <span>Del</span></button></> : (menu.nodeId || graph.nodes.some((node) => node.selected)) && <><div className="context-heading">Selection</div><button role="menuitem" onClick={duplicateSelected}>Duplicate selected nodes <span>Ctrl+D</span></button><button role="menuitem" onClick={deleteSelected}>Delete selected nodes <span>Del</span></button></>}<div className="context-heading">Add node</div>{categories.map((category) => <section className="context-category" key={category}><div>{category}</div>{descriptors.filter((item) => item.category === category).map((item) => <button role="menuitem" key={item.kind} onClick={() => addNode(item.kind, menu.flow)}>{item.label}</button>)}</section>)}<button role="menuitem" onClick={() => setMenu(null)}>Close <span>Esc</span></button></div>}
     </main>
     {inspectorOpen && <div className="resize-handle resize-right" role="separator" aria-label="Resize inspector" onPointerDown={(event) => resize('right', event)} />}
     {inspectorOpen && <Inspector node={selectedNode} onChange={changeData} />}
