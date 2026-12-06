@@ -2,16 +2,16 @@
 
 ## M0 — Project Foundation
 
-- [ ] Verify Rust MSVC toolchain
-- [ ] Verify Node.js and npm
-- [ ] Verify C++ Build Tools
-- [ ] Run Tauri desktop starter
-- [ ] Confirm React + TypeScript build
-- [ ] Add project documentation
-- [ ] Configure Claude Code instructions
-- [ ] Configure formatting and linting
-- [ ] Add basic tests
-- [ ] Create initial Git commit
+- [x] Verify Rust MSVC toolchain
+- [x] Verify Node.js and npm
+- [x] Verify C++ Build Tools
+- [x] Run Tauri desktop starter
+- [x] Confirm React + TypeScript build
+- [x] Add project documentation
+- [x] Configure Claude Code instructions
+- [x] Configure formatting and linting
+- [x] Add basic tests
+- [x] Create initial Git commit
 
 Exit criterion:
 Tauri starts on Windows, project structure is documented, and
@@ -19,9 +19,10 @@ basic checks run successfully.
 
 ## M1 — WASAPI Audio Proof of Concept
 
-- [ ] Enumerate input devices
-- [ ] Enumerate output devices
-- [ ] Select endpoints by stable ID
+- [x] Enumerate input devices through Windows Core Audio
+- [x] Enumerate output devices through Windows Core Audio
+- [x] Select endpoints by stable ID in the editor (in-memory graph state)
+- [ ] Verify endpoint enumeration on real Windows audio hardware
 - [ ] Capture microphone audio
 - [ ] Render audio to an output
 - [ ] Investigate WASAPI loopback
@@ -38,14 +39,15 @@ Do not develop a custom driver in M1.
 
 ## M2 — Graph Model and DSP
 
-- [ ] Define typed ports and node descriptors
-- [ ] Implement graph validation
-- [ ] Detect forbidden cycles
+- [x] Define typed ports and node descriptors
+- [x] Implement graph validation
+- [x] Detect forbidden cycles
 - [ ] Compile topological processing order
-- [ ] Implement Gain, Mute and Mixer
-- [ ] Implement Channel Mapper
-- [ ] Implement EQ, Meter and Limiter
-- [ ] Build deterministic offline tests
+- [ ] Implement Gain, Mute and Mixer audio processing
+- [x] Model Channel Mapper in the editor graph
+- [ ] Implement Channel Mapper audio processing
+- [ ] Implement EQ, Meter and Limiter audio processing
+- [ ] Build deterministic offline DSP tests
 - [ ] Define versioned project schema
 
 ## M3 — Real-Time Engine
@@ -61,15 +63,15 @@ Do not develop a custom driver in M1.
 
 ## M4 — Graph Editor
 
-- [ ] Build React Flow workspace
-- [ ] Implement node library
-- [ ] Add ports and edge validation
-- [ ] Build Inspector
-- [ ] Build device picker
-- [ ] Add meters and signal activity
-- [ ] Implement keyboard shortcuts
-- [ ] Add project actions
-- [ ] Add diagnostics panel
+- [x] Build React Flow workspace
+- [x] Implement node library
+- [x] Add ports and edge validation
+- [x] Build Inspector
+- [x] Build device picker backed by Windows endpoint discovery
+- [x] Add meters and signal activity (demo state)
+- [x] Implement keyboard shortcuts
+- [ ] Add project save/load actions
+- [ ] Add operational diagnostics panel
 
 ## M5 — Integrated MVP
 

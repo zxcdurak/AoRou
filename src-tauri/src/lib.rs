@@ -1,14 +1,186 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDevice {
+    id: String,
+    name: String,
+    direction: String,
+    state: String,
+    available: bool,
+}
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn list_audio_devices() -> Result<Vec<AudioDevice>, String> {
+    #[cfg(windows)]
+    {
+        return windows_audio::list_audio_devices();
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err("Audio endpoint enumeration is supported on Windows only".into())
+    }
+}
+
+#[cfg(windows)]
+mod windows_audio {
+    use super::AudioDevice;
+    use windows::{
+        Win32::{
+            Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
+            Media::Audio::{
+                DEVICE_STATE, EDataFlow, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+                eCapture, eRender,
+            },
+            System::Com::{
+                CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+                CoUninitialize, STGM_READ,
+                StructuredStorage::{PROPVARIANT, PropVariantClear, PropVariantToStringAlloc},
+            },
+        },
+        core::PWSTR,
+    };
+
+    struct ComApartment(bool);
+
+    impl ComApartment {
+        fn initialize() -> Result<Self, String> {
+            // SAFETY: this command initializes COM on its current thread. All COM interfaces remain
+            // local to this thread, and successful initialization is balanced in Drop.
+            match unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
+                Ok(()) => Ok(Self(true)),
+                // The thread may already have a different COM apartment. Same-thread calls remain
+                // valid there; in that case we must not balance someone else's initialization.
+                Err(error) if error.code().0 == 0x80010106u32 as i32 => Ok(Self(false)),
+                Err(error) => Err(format!("Could not initialize Windows audio COM: {error}")),
+            }
+        }
+    }
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: a successful CoInitializeEx is balanced exactly once for this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct TaskMemString(PWSTR);
+
+    impl Drop for TaskMemString {
+        fn drop(&mut self) {
+            // SAFETY: Windows allocated this pointer for the caller; CoTaskMemFree owns its release.
+            unsafe { CoTaskMemFree(Some(self.0.0.cast())) };
+        }
+    }
+
+    struct OwnedPropVariant(PROPVARIANT);
+
+    impl Drop for OwnedPropVariant {
+        fn drop(&mut self) {
+            // SAFETY: this PROPVARIANT was initialized by IPropertyStore::GetValue.
+            let _ = unsafe { PropVariantClear(&mut self.0) };
+        }
+    }
+
+    fn endpoint_name(device: &IMMDevice) -> Result<String, String> {
+        // SAFETY: device is a live IMMDevice returned by the enumerator; the property key is static.
+        unsafe {
+            let store = device
+                .OpenPropertyStore(STGM_READ)
+                .map_err(|error| format!("Could not open audio device properties: {error}"))?;
+            let value = OwnedPropVariant(
+                store
+                    .GetValue(&PKEY_Device_FriendlyName)
+                    .map_err(|error| format!("Could not read audio device name: {error}"))?,
+            );
+            let name = TaskMemString(
+                PropVariantToStringAlloc(&value.0)
+                    .map_err(|error| format!("Could not convert audio device name: {error}"))?,
+            );
+            name.0
+                .to_string()
+                .map_err(|error| format!("Audio device name is not valid text: {error}"))
+        }
+    }
+
+    fn endpoint_id(device: &IMMDevice) -> Result<String, String> {
+        // SAFETY: device is a live IMMDevice; GetId returns a CoTaskMem-allocated string.
+        unsafe {
+            let id = TaskMemString(
+                device
+                    .GetId()
+                    .map_err(|error| format!("Could not read audio endpoint ID: {error}"))?,
+            );
+            id.0.to_string()
+                .map_err(|error| format!("Audio endpoint ID is not valid text: {error}"))
+        }
+    }
+
+    fn state_name(state: DEVICE_STATE) -> (&'static str, bool) {
+        match state.0 {
+            1 => ("active", true),
+            2 => ("disabled", false),
+            4 => ("notPresent", false),
+            8 => ("unplugged", false),
+            _ => ("unknown", false),
+        }
+    }
+
+    fn enumerate_flow(
+        enumerator: &IMMDeviceEnumerator,
+        flow: EDataFlow,
+        direction: &'static str,
+    ) -> Result<Vec<AudioDevice>, String> {
+        // DEVICE_STATE(0xF) includes active, disabled, not-present and unplugged endpoints.
+        // SAFETY: enumerator is valid on this COM-initialized thread.
+        let collection = unsafe { enumerator.EnumAudioEndpoints(flow, DEVICE_STATE(0xF)) }
+            .map_err(|error| format!("Could not enumerate {direction} audio devices: {error}"))?;
+        // SAFETY: collection is returned by EnumAudioEndpoints and remains alive for this loop.
+        let count = unsafe { collection.GetCount() }
+            .map_err(|error| format!("Could not count {direction} audio devices: {error}"))?;
+        let mut devices = Vec::with_capacity(count as usize);
+
+        for index in 0..count {
+            // SAFETY: index is bounded by the count returned from this collection.
+            let device: IMMDevice = unsafe { collection.Item(index) }.map_err(|error| {
+                format!("Could not read {direction} audio device {index}: {error}")
+            })?;
+            // SAFETY: device is a live IMMDevice returned by this collection.
+            let state = unsafe { device.GetState() }
+                .map_err(|error| format!("Could not read {direction} device state: {error}"))?;
+            let (state, available) = state_name(state);
+            devices.push(AudioDevice {
+                id: endpoint_id(&device)?,
+                name: endpoint_name(&device)?,
+                direction: direction.into(),
+                state: state.into(),
+                available,
+            });
+        }
+        Ok(devices)
+    }
+
+    pub fn list_audio_devices() -> Result<Vec<AudioDevice>, String> {
+        let _apartment = ComApartment::initialize()?;
+        // SAFETY: COM is initialized on this thread; the enumerator is used only here.
+        let enumerator: IMMDeviceEnumerator = unsafe {
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|error| format!("Could not create Windows audio enumerator: {error}"))?
+        };
+        let mut devices = enumerate_flow(&enumerator, eCapture, "input")?;
+        devices.extend(enumerate_flow(&enumerator, eRender, "output")?);
+        Ok(devices)
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![list_audio_devices])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -55,7 +55,7 @@ Do not send raw PCM through Tauri IPC.
 ## 3. Separation of responsibilities
 
 React:
-- Render node editor
+- Render node editor (React Flow)
 - Manage interaction state
 - Display device information
 - Display aggregated telemetry
@@ -85,6 +85,27 @@ WASAPI adapter:
 - Handle loopback
 - Handle device invalidation
 - Manage endpoint-specific clocks
+
+## 4. Graph model (M2)
+
+Current frontend model (`src/graph.ts`):
+
+- Node descriptors define typed ports and channel constraints.
+- Editor connection checks cover channel compatibility, occupied inputs, self-connections, and cycles; fan-out is allowed.
+- Mixer inputs are explicit; Channel Mapper represents mono-to-stereo conversion.
+- Gain and EQ parameters are editable in frontend state. These controls do not process audio.
+
+Example editor graph (demo only):
+Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
+
+Not implemented yet:
+- Rust graph model, validator, or processing-order compiler
+- WASAPI device enumeration and format negotiation
+- Real-time graph compilation, activation, and buffer management
+- Project file serialization with device references
+- Audio DSP processing and graph execution
+
+Node meter bars remain static presentation placeholders and do not represent measured signal. Default device assignments are placeholders; a selected Windows endpoint displays its discovered name and stable ID.
 
 ## 4. Real-time rules
 
@@ -139,6 +160,8 @@ The real-time thread must not destroy large graph structures.
 
 ## 7. Audio endpoint architecture
 
+Current M1 implementation: Rust exposes a read-only Tauri command that enumerates Windows capture and render endpoints, returning endpoint ID, friendly name, direction, state, and availability. The editor can assign an endpoint ID to a source/output node in its in-memory graph. Enumeration has compiled, but has not yet been exercised against real hardware. It does not open endpoints or start capture/render.
+
 Initial platform: WASAPI shared mode.
 
 Investigate:
@@ -179,14 +202,15 @@ Suggested structure:
 
 src/
   features/
-    graph/
-    devices/
-    inspector/
-    meters/
-  components/
+    graph/        # Graph model, typed ports, validation, descriptors (src/graph.ts)
+    devices/      # Device discovery, WASAPI adapter
+    inspector/    # Parameter inspector (src/Inspector.tsx)
+    meters/       # Signal activity meters
+  components/    # UI components: AudioNode, EQPlot, DevicePicker
   lib/
-    ipc/
-  styles/
+    graph/        # Graph utilities (src/graph.ts)
+    ipc/          # Tauri commands for device control
+  styles/        # CSS variables (src/App.css)
 
 Do not reorganize a working starter application without a
 specific implementation milestone.

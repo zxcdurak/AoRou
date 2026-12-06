@@ -32,47 +32,33 @@ System Audio -> Mixer -> Headphones
 
 ## 3. MVP features
 
-FR-01: Enumerate available Windows audio input devices.
+Status: M0 completed; M2 graph editing model and validation are present in the frontend. Audio backend and DSP are not implemented.
 
-FR-02: Enumerate available Windows audio output devices.
+FR-01: Enumerate available Windows audio input devices. [Implemented; endpoint results not yet verified on hardware]
+FR-02: Enumerate available Windows audio output devices. [Implemented; endpoint results not yet verified on hardware]
+FR-03: Capture audio from selected microphone endpoints. [Planned]
+FR-04: Capture system playback audio using supported WASAPI loopback endpoints. [Planned]
+FR-05: Render processed audio to selected output endpoints. [Planned]
+FR-06: Support output to third-party virtual audio cable devices already installed in Windows. [Planned]
+FR-07: Build and edit audio graphs with nodes and connections. [Completed]
+FR-08: Support one-to-many routing (fan-out). [Completed]
+FR-09: Combine multiple sources through an explicit Mixer node. [Completed]
+FR-10: Validate graph structure and port compatibility. [Completed]
+FR-11: Reject unsupported cycles and invalid connections. [Completed]
+FR-12: Provide essential DSP processing nodes. [Editor controls only; DSP pending]
+FR-13: Display aggregated signal activity and audio meters. [Pending backend]
+FR-14: Support start, stop, and global output mute. [Pending backend]
+FR-15: Show unavailable devices without deleting graph nodes. [Pending device model]
+FR-16: Save and load versioned local project files. [Pending]
+FR-17: Support undo and redo for graph editing. [Implemented in frontend]
+FR-18: Display operational errors and diagnostics. [Pending backend]
+FR-19: Support keyboard shortcuts and accessible controls. [Partial: undo/redo shortcuts and labeled controls]
+FR-20: Separate editable graph state from the active engine graph. [Pending engine integration]
 
-FR-03: Capture audio from selected microphone endpoints.
+Frontend graph model: typed port descriptors and connection checks for channel compatibility, occupied inputs, and cycles. This is editor-side validation only; no Rust graph validator/compiler or audio runtime is present. Example editor graph:
+Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 
-FR-04: Capture system playback audio using supported WASAPI
-loopback endpoints.
-
-FR-05: Render processed audio to selected output endpoints.
-
-FR-06: Support output to third-party virtual audio cable devices
-already installed in Windows.
-
-FR-07: Build and edit audio graphs with nodes and connections.
-
-FR-08: Support one-to-many routing (fan-out).
-
-FR-09: Combine multiple sources through an explicit Mixer node.
-
-FR-10: Validate graph structure and port compatibility.
-
-FR-11: Reject unsupported cycles and invalid connections.
-
-FR-12: Provide essential DSP processing nodes.
-
-FR-13: Display aggregated signal activity and audio meters.
-
-FR-14: Support start, stop, and global output mute.
-
-FR-15: Show unavailable devices without deleting graph nodes.
-
-FR-16: Save and load versioned local project files.
-
-FR-17: Support undo and redo for graph editing.
-
-FR-18: Display operational errors and diagnostics.
-
-FR-19: Support keyboard shortcuts and accessible controls.
-
-FR-20: Separate editable graph state from the active engine graph.
+Signal bars in node cards are static demo decoration, not measured audio activity. The Tauri desktop app now discovers Windows endpoint names and IDs; graph assignments remain in memory and do not open devices or start capture/render. Gain/EQ controls edit frontend state only.
 
 ## 4. MVP node types
 
