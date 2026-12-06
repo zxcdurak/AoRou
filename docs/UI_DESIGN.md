@@ -1,0 +1,247 @@
+# AuRou — UI/UX Design Specification
+
+Platform: Windows 11 desktop
+Design tool: Figma
+Implementation: React, TypeScript, React Flow
+Visual language: Modern Technical Audio Workspace
+UI language: English
+
+## 1. Design goal
+
+Make audio routing understandable at a glance.
+
+A user should immediately understand:
+- Where audio enters
+- Which processing nodes are involved
+- Where audio is routed
+- Whether signal is active
+- Which device or connection is failing
+
+Prioritize clarity, precision, and performance.
+
+## 2. Workspace
+
+Main layout:
+
+Top Toolbar
+  Project / Undo / Redo / Engine / Master Mute / Settings
+
+Left Panel
+  Node Library / Search
+
+Center
+  Graph Canvas
+
+Right Panel
+  Inspector
+
+Bottom Bar
+  Engine Status / Warnings / Diagnostics
+
+The Canvas must remain the dominant area.
+
+Side panels should be resizable and collapsible.
+
+## 3. Canvas interactions
+
+Support:
+- Add node
+- Move node
+- Connect ports
+- Remove connection
+- Select node
+- Multi-select
+- Delete
+- Duplicate
+- Undo / Redo
+- Pan / Zoom
+- Fit View
+- Context menu
+- Keyboard navigation
+
+Avoid conflicting gestures for panning and box selection.
+
+## 4. Node anatomy
+
+A node contains:
+- Category icon
+- Node type
+- Device or custom name
+- Input/output ports
+- Main parameter
+- Status
+- Optional compact meter
+
+Sizes:
+- Compact
+- Standard
+- Wide
+
+States:
+- Default
+- Hover
+- Selected
+- Focused
+- Active
+- Muted
+- Bypassed
+- Warning
+- Error
+- Missing
+- Pending
+
+## 5. Ports and edges
+
+Input ports are on the left.
+Output ports are on the right.
+
+MVP audio types:
+- Mono
+- Stereo
+
+Distinguish types by more than color.
+
+Edge states:
+- Idle
+- Hover
+- Selected
+- Active
+- Muted
+- Warning
+- Error
+- Pending
+
+Reject invalid connections and feedback cycles with explanation.
+
+## 6. Signal visualization
+
+Show:
+- No Signal
+- Active Signal
+- High Level
+- Clipping
+- Muted
+- Device Unavailable
+- Engine Stopped
+
+Prefer restrained stroke changes and compact meters.
+
+Do not require full PCM transfer to the frontend.
+
+Avoid expensive particle effects on every edge.
+
+## 7. Inspector
+
+Support:
+- Numeric input
+- Slider
+- Toggle
+- Select
+- Reset
+- Bypass
+- Tooltip
+- Advanced sections
+- Meters
+- EQ response visualization
+
+The EQ curve must represent configured filter response, not an
+invented live spectrum.
+
+## 8. Device UX
+
+The device picker shows:
+- Display name
+- Input/output direction
+- Availability
+- Selected state
+- Virtual/physical type when reliably known
+
+Disconnected devices remain visible in the graph.
+
+Allow explicit device replacement.
+
+Do not display Create Virtual Microphone in the MVP.
+
+## 9. Engine states
+
+- Stopped
+- Starting
+- Running
+- Stopping
+- Error
+
+Separate:
+- Unsaved project edits
+- Pending graph changes
+- Active graph revision
+- Master mute state
+
+## 10. Recommended dark palette
+
+Canvas: #14171D
+Panel: #1C2027
+Node: #262B34
+Border: #454E5C
+Text: #E3E7EE
+Secondary Text: #A5ADBA
+Source: #5AAEEB
+Processing: #BBA0E6
+Output: #65D6A4
+Warning: #E8B35D
+Error: #E36B72
+
+These are starting colors, not immutable final tokens.
+
+Use a 4px spacing scale and restrained shadows.
+
+## 11. Accessibility
+
+- Visible keyboard focus
+- Accessible labels
+- Sufficient contrast
+- Do not communicate status with color alone
+- Large enough port interaction targets
+- Reduced-motion mode
+- Windows DPI scaling support
+
+Test 1280x720, 1920x1080 and 2560x1440 layouts.
+
+## 12. Required Figma deliverables
+
+- Foundations and design tokens
+- Reusable UI components
+- Node library components
+- Port and edge variants
+- Main Workspace
+- Inspector
+- Device Picker
+- Diagnostics
+- Settings
+- Project dialogs
+- Onboarding
+- Error and missing-device states
+- Interactive prototype
+- Developer handoff
+
+## 13. Design references
+
+Study patterns from:
+- Unreal Engine Blueprints
+- TouchDesigner
+- Ableton Live
+- Windows Fluent
+
+Do not copy entire existing interfaces.
+
+## 14. Acceptance criteria
+
+- Simple routes are understandable without instructions.
+- Audio direction is unambiguous.
+- Mono/stereo and fan-out are clear.
+- Mixing uses an explicit Mixer.
+- Invalid connections have understandable feedback.
+- Signal activity is visible without visual noise.
+- Engine and project states are distinct.
+- Missing devices remain in the graph.
+- Critical controls remain reachable.
+- Components can be implemented with React/CSS/SVG.
