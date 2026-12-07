@@ -52,7 +52,7 @@ FR-15: Show unavailable devices without deleting graph nodes. [Pending device mo
 FR-16: Save and load versioned local project files. [Pending]
 FR-17: Support undo and redo for graph editing. [Implemented in frontend]
 FR-18: Display operational errors and diagnostics. [Pending backend]
-FR-19: Support keyboard shortcuts and accessible controls. [Partial: undo/redo shortcuts and labeled controls]
+FR-19: Support keyboard shortcuts and accessible controls. [Implemented in the frontend: undo/redo, Ctrl+A, Ctrl+D, Delete/Backspace, and Escape; accessible labeling is present on editor controls]
 FR-20: Separate editable graph state from the active engine graph. [Pending engine integration]
 
 Frontend graph model: typed port descriptors and connection checks for channel compatibility, occupied inputs, and cycles. This is editor-side validation only; no Rust graph validator/compiler or audio runtime is present. Example editor graph:
