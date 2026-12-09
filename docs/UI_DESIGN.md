@@ -150,15 +150,15 @@ invented live spectrum.
 ## 8. Device UX
 
 The device picker shows:
-- Display name
-- Input/output direction
-- Availability
-- Selected state
-- Virtual/physical type when reliably known
+- Display name and input/output direction
+- Available endpoints first; unavailable endpoints in a clearly labeled, collapsible section
+- Text status for available, disabled, not present, unplugged, or missing devices; do not rely on color alone
+- Selected state and a clear Unassigned action
+- Search by display name or endpoint ID
+- A short endpoint ID suffix when friendly names repeat; never merge distinct endpoint IDs
+- Virtual/physical type only when reliably known
 
-Disconnected devices remain visible in the graph.
-
-Allow explicit device replacement.
+Keep unavailable and missing assignments visible. Preserve the assigned endpoint ID until the user explicitly chooses a replacement or clears it. Allow explicit device replacement. Provide keyboard access, visible focus, and a bounded scroll area for long endpoint lists. A device name may be unavailable; show a readable fallback label while retaining the endpoint ID.
 
 Do not display Create Virtual Microphone in the MVP.
 

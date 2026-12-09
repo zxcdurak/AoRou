@@ -100,7 +100,7 @@ Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 
 Not implemented yet:
 - Rust graph model, validator, or processing-order compiler
-- WASAPI device enumeration and format negotiation
+- WASAPI format negotiation and device invalidation handling
 - Real-time graph compilation, activation, and buffer management
 - Project file serialization with device references
 - Audio DSP processing and graph execution
@@ -160,7 +160,7 @@ The real-time thread must not destroy large graph structures.
 
 ## 7. Audio endpoint architecture
 
-Current M1 implementation: Rust exposes a read-only Tauri command that enumerates Windows capture and render endpoints, returning endpoint ID, friendly name, direction, state, and availability. The editor can assign an endpoint ID to a source/output node in its in-memory graph. Enumeration has compiled, but has not yet been exercised against real hardware. It does not open endpoints or start capture/render.
+Current M1 implementation: Rust exposes a read-only Tauri command that enumerates Windows capture and render endpoints, returning endpoint ID, friendly name, direction, state, and availability. The Inspector filters by input/output direction, searches by name or endpoint ID, lists available endpoints first, and keeps unavailable endpoints behind an explicit disclosure. Repeated friendly names are distinguished by an endpoint ID suffix; endpoints without a readable friendly name receive a fallback label. Windows hardware verification found 56 endpoints, including three whose friendly names could not be read. The editor can assign an endpoint ID to a source/output node in its in-memory graph. Enumeration and assignment do not open endpoints or start capture/render.
 
 Initial platform: WASAPI shared mode.
 

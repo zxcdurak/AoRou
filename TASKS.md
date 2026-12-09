@@ -22,7 +22,7 @@ basic checks run successfully.
 - [x] Enumerate input devices through Windows Core Audio
 - [x] Enumerate output devices through Windows Core Audio
 - [x] Select endpoints by stable ID in the editor (in-memory graph state)
-- [ ] Verify endpoint enumeration on real Windows audio hardware
+- [x] Verify endpoint enumeration on real Windows audio hardware (56 endpoints found; 3 returned fallback labels when friendly-name reads failed)
 - [ ] Capture microphone audio
 - [ ] Render audio to an output
 - [ ] Investigate WASAPI loopback
@@ -68,6 +68,7 @@ Do not develop a custom driver in M1.
 - [x] Add ports and edge validation
 - [x] Build Inspector
 - [x] Build device picker backed by Windows endpoint discovery
+- [x] Add searchable, direction-filtered device picker with explicit availability and duplicate-name labels
 - [x] Add meters and signal activity (demo state)
 - [x] Add right-click menus for canvas and nodes
 - [x] Implement undo/redo, Ctrl+A, Ctrl+D, Delete/Backspace, and Escape shortcuts

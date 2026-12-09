@@ -152,9 +152,16 @@ mod windows_audio {
             let state = unsafe { device.GetState() }
                 .map_err(|error| format!("Could not read {direction} device state: {error}"))?;
             let (state, available) = state_name(state);
+            let id = endpoint_id(&device)?;
+            // Some stale or disconnected endpoints have an ID and state but no readable
+            // friendly name. Keep them in the list without hiding the other devices.
+            let name = endpoint_name(&device).unwrap_or_else(|error| {
+                eprintln!("Could not read {direction} audio device {index} name: {error}");
+                format!("Unnamed {direction} device {}", index + 1)
+            });
             devices.push(AudioDevice {
-                id: endpoint_id(&device)?,
-                name: endpoint_name(&device)?,
+                id,
+                name,
                 direction: direction.into(),
                 state: state.into(),
                 available,
@@ -173,6 +180,24 @@ mod windows_audio {
         let mut devices = enumerate_flow(&enumerator, eCapture, "input")?;
         devices.extend(enumerate_flow(&enumerator, eRender, "output")?);
         Ok(devices)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        #[ignore = "requires Windows audio endpoints"]
+        fn enumerates_devices_on_this_machine() {
+            let devices = super::list_audio_devices().expect("Windows audio enumeration failed");
+            assert!(!devices.is_empty(), "No Windows audio endpoints were found");
+            println!(
+                "Found {} endpoints ({} without a readable name)",
+                devices.len(),
+                devices
+                    .iter()
+                    .filter(|device| device.name.starts_with("Unnamed "))
+                    .count()
+            );
+        }
     }
 }
 

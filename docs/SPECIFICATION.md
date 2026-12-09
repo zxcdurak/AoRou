@@ -34,8 +34,8 @@ System Audio -> Mixer -> Headphones
 
 Status: M0 completed; M2 graph editing model and validation are present in the frontend. Audio backend and DSP are not implemented.
 
-FR-01: Enumerate available Windows audio input devices. [Implemented; endpoint results not yet verified on hardware]
-FR-02: Enumerate available Windows audio output devices. [Implemented; endpoint results not yet verified on hardware]
+FR-01: Enumerate available Windows audio input devices. [Implemented and verified on Windows hardware]
+FR-02: Enumerate available Windows audio output devices. [Implemented and verified on Windows hardware]
 FR-03: Capture audio from selected microphone endpoints. [Planned]
 FR-04: Capture system playback audio using supported WASAPI loopback endpoints. [Planned]
 FR-05: Render processed audio to selected output endpoints. [Planned]
@@ -48,7 +48,7 @@ FR-11: Reject unsupported cycles and invalid connections. [Completed]
 FR-12: Provide essential DSP processing nodes. [Editor controls only; DSP pending]
 FR-13: Display aggregated signal activity and audio meters. [Pending backend]
 FR-14: Support start, stop, and global output mute. [Pending backend]
-FR-15: Show unavailable devices without deleting graph nodes. [Pending device model]
+FR-15: Show unavailable devices without deleting graph nodes. [Implemented in the editor: unavailable and missing assignments remain visible; project persistence is pending]
 FR-16: Save and load versioned local project files. [Pending]
 FR-17: Support undo and redo for graph editing. [Implemented in frontend]
 FR-18: Display operational errors and diagnostics. [Pending backend]
@@ -58,7 +58,7 @@ FR-20: Separate editable graph state from the active engine graph. [Pending engi
 Frontend graph model: typed port descriptors and connection checks for channel compatibility, occupied inputs, and cycles. This is editor-side validation only; no Rust graph validator/compiler or audio runtime is present. Example editor graph:
 Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 
-Signal bars in node cards are static demo decoration, not measured audio activity. The Tauri desktop app now discovers Windows endpoint names and IDs; graph assignments remain in memory and do not open devices or start capture/render. Gain/EQ controls edit frontend state only.
+Signal bars in node cards are static demo decoration, not measured audio activity. The Tauri desktop app discovers Windows endpoint names and IDs. The Inspector filters devices by direction, supports search by name or endpoint ID, separates available from unavailable endpoints, and distinguishes repeated names with ID suffixes. On the verified Windows machine, enumeration returned 56 endpoints; three required fallback names because Windows did not provide a readable friendly name. Graph assignments remain in memory and do not open devices or start capture/render. Gain/EQ controls edit frontend state only.
 
 ## 4. MVP node types
 
