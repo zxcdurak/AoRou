@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 mod audio_capture;
+mod audio_format;
 mod audio_output;
 
 #[derive(Debug, Serialize)]

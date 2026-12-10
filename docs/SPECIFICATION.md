@@ -36,9 +36,9 @@ Status: M0 completed; M2 graph editing model and validation are present in the f
 
 FR-01: Enumerate available Windows audio input devices. [Implemented and verified on Windows hardware]
 FR-02: Enumerate available Windows audio output devices. [Implemented and verified on Windows hardware]
-FR-03: Capture audio from selected microphone endpoints. [Three-second diagnostic probe implemented and verified on a Windows endpoint: 48 kHz, stereo, 32-bit IEEE float; 143,520 frames, 299 packets, zero silent packets, one discontinuity in 3,000 ms. The probe reports format and packet counts only; graph processing is not implemented.]
+FR-03: Capture audio from selected microphone endpoints. [Three-second diagnostic probe implemented and hardware-verified. The initial result was 48 kHz, stereo, 32-bit IEEE float; 143,520 frames, 299 packets, zero silent packets, one discontinuity in 3,000 ms. A follow-up input probe reported the same format, 143,503 frames across 299 packets in 3,004 ms, zero silent packets, and one discontinuity. The probes report format and packet counts only; graph processing is not implemented.]
 FR-04: Capture system playback audio using supported WASAPI loopback endpoints. [An explicit three-second packet-summary diagnostic is implemented and verified on Windows hardware while audio was playing through the selected output: 48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3,001 ms; zero silent packets and one discontinuity. Sample contents are discarded and not sent through IPC.]
-FR-05: Render processed audio to selected output endpoints. [A three-second output-only test tone probe is implemented and hardware-verified at 48 kHz, stereo, 32-bit IEEE float (144,000 frames submitted in 2,988 ms). Rendering processed graph audio remains unimplemented.]
+FR-05: Render processed audio to selected output endpoints. [A three-second output-only test tone probe is implemented and hardware-verified at 48 kHz, stereo, 32-bit IEEE float (144,000 frames submitted in 2,988 ms). Three follow-up output probe runs reported the same format and 144,000 frames submitted in 2,975–2,991 ms. Rendering processed graph audio remains unimplemented.]
 FR-06: Support output to third-party virtual audio cable devices already installed in Windows. [Planned]
 FR-07: Build and edit audio graphs with nodes and connections. [Completed]
 FR-08: Support one-to-many routing (fan-out). [Completed]
@@ -101,7 +101,7 @@ Initial technical assumptions:
 These are engineering starting points, not guaranteed device
 capabilities or fixed performance promises.
 
-Actual WASAPI endpoint formats must be negotiated.
+Actual WASAPI endpoint formats must be negotiated. Keep each endpoint's shared-mode mix format separate from the preferred 48 kHz f32 graph format. Current diagnostics use `GetMixFormat` and preserve container depth, valid precision, and optional channel-mask metadata; they do not implement conversion, channel mapping, or resampling.
 
 ## 6. User safety
 

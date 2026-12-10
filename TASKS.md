@@ -32,7 +32,10 @@ basic checks run successfully.
 - [x] Implement an explicit three-second WASAPI loopback packet diagnostic; discard sample contents in Rust
 - [x] Verify loopback packets on Windows hardware while audio is playing through the selected output (48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3,001 ms; 0 silent packets; 1 discontinuity reported)
 - [ ] Handle endpoint format negotiation across capture, render, and engine formats
-- [ ] Handle device disconnection
+  - [x] Share endpoint format metadata and parsing, preserving valid precision and optional channel layout
+  - Follow-up probes reported three output runs (144,000 frames each in 2,975–2,991 ms) and one input run (143,503 frames across 299 packets in 3,004 ms; 1 discontinuity); all reported 48 kHz, stereo, 32-bit IEEE float. No differing format or conversion has been tested.
+- [x] Verify endpoint enumeration after hardware disconnect/reconnect (endpoint disappeared after unplug and reappeared after reconnect and manual Refresh)
+- [ ] Handle device disconnection during active capture/render
 - [ ] Test independent endpoint clocks
 - [ ] Investigate bounded resampling
 - [ ] Verify routing through an installed virtual cable

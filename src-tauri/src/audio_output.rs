@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod windows_output {
+    use crate::audio_format::{EndpointAudioFormat, SampleEncoding};
     use serde::Serialize;
     use std::{
         ptr, thread,
@@ -9,15 +10,14 @@ mod windows_output {
         Win32::{
             Media::Audio::{
                 AUDCLNT_SHAREMODE_SHARED, IAudioClient, IAudioRenderClient, IMMDevice,
-                IMMDeviceEnumerator, IMMEndpoint, MMDeviceEnumerator, WAVEFORMATEX,
-                WAVEFORMATEXTENSIBLE, eRender,
+                IMMDeviceEnumerator, IMMEndpoint, MMDeviceEnumerator, WAVEFORMATEX, eRender,
             },
             System::Com::{
                 CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
                 CoUninitialize,
             },
         },
-        core::{GUID, Interface, PCWSTR},
+        core::{Interface, PCWSTR},
     };
 
     const TEST_DURATION: Duration = Duration::from_secs(3);
@@ -25,38 +25,11 @@ mod windows_output {
     const TEST_TONE_HZ: f64 = 440.0;
     const TEST_TONE_PEAK: f64 = 0.015_848_931_924_611_134; // -36 dBFS
 
-    #[derive(Debug, Clone, Copy)]
-    enum SampleEncoding {
-        Pcm,
-        IeeeFloat,
-    }
-
-    impl SampleEncoding {
-        fn label(self) -> &'static str {
-            match self {
-                Self::Pcm => "PCM",
-                Self::IeeeFloat => "IEEE float",
-            }
-        }
-    }
-
-    #[derive(Debug, Clone, Copy)]
-    struct EndpointFormat {
-        sample_rate: u32,
-        channels: u16,
-        bits_per_sample: u16,
-        valid_bits: u16,
-        block_align: u16,
-        encoding: SampleEncoding,
-    }
-
     #[derive(Debug, Clone, Serialize)]
     #[serde(rename_all = "camelCase")]
     pub struct OutputTestResult {
-        pub sample_rate: u32,
-        pub channels: u16,
-        pub bits_per_sample: u16,
-        pub encoding: String,
+        #[serde(flatten)]
+        pub format: EndpointAudioFormat,
         pub frames_submitted: u64,
         pub tone_hz: u16,
         pub peak_dbfs: i8,
@@ -127,93 +100,28 @@ mod windows_output {
         }
     }
 
-    fn endpoint_format(format: *mut WAVEFORMATEX) -> Result<EndpointFormat, String> {
-        if format.is_null() {
-            return Err("Windows returned an empty output format".into());
-        }
-        // WAVEFORMATEX is packed, so copy it without forming references to packed fields.
-        // SAFETY: GetMixFormat returns a valid pointer to at least WAVEFORMATEX storage.
-        let base = unsafe { ptr::read_unaligned(format) };
-        let sample_rate = base.nSamplesPerSec;
-        let channels = base.nChannels;
-        let bits_per_sample = base.wBitsPerSample;
-        let block_align = base.nBlockAlign;
-        let expected_align = u32::from(channels)
-            .checked_mul(u32::from(bits_per_sample.div_ceil(8)))
-            .ok_or_else(|| "Output format has an invalid channel count or bit depth".to_string())?;
-        if sample_rate == 0
-            || channels == 0
-            || bits_per_sample == 0
-            || block_align == 0
-            || u32::from(block_align) < expected_align
-        {
-            return Err("Windows returned an inconsistent output format".into());
-        }
-        if u64::from(sample_rate) * u64::from(block_align) != u64::from(base.nAvgBytesPerSec) {
-            return Err("Windows returned inconsistent output byte-rate metadata".into());
-        }
-
-        let (encoding, valid_bits) = match base.wFormatTag {
-            1 => (SampleEncoding::Pcm, bits_per_sample),
-            3 => (SampleEncoding::IeeeFloat, bits_per_sample),
-            0xfffe => {
-                if base.cbSize < 22 {
-                    return Err("Windows returned a truncated extensible output format".into());
-                }
-                // SAFETY: cbSize confirms the allocated mix format includes WAVEFORMATEXTENSIBLE.
-                let extended =
-                    unsafe { ptr::read_unaligned(format.cast::<WAVEFORMATEXTENSIBLE>()) };
-                // SAFETY: Samples is a union; WAVEFORMATEXTENSIBLE PCM/float use this field.
-                let valid_bits = unsafe { extended.Samples.wValidBitsPerSample };
-                let subformat = extended.SubFormat;
-                let pcm = windows::Win32::Media::KernelStreaming::KSDATAFORMAT_SUBTYPE_PCM;
-                let ieee_float = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
-                let encoding = if subformat == pcm {
-                    SampleEncoding::Pcm
-                } else if subformat == ieee_float {
-                    SampleEncoding::IeeeFloat
-                } else {
-                    return Err("The output endpoint uses an unsupported sample format".into());
-                };
-                (encoding, valid_bits)
-            }
-            tag => return Err(format!("Unsupported output format tag: {tag}")),
-        };
-        if valid_bits == 0 || valid_bits > bits_per_sample {
-            return Err("Windows returned invalid output sample precision".into());
-        }
-        if matches!(encoding, SampleEncoding::IeeeFloat) && valid_bits != bits_per_sample {
-            return Err(
-                "The output endpoint uses unsupported floating-point precision metadata".into(),
-            );
-        }
-        match (encoding, bits_per_sample) {
-            (SampleEncoding::Pcm, 8 | 16 | 24 | 32) | (SampleEncoding::IeeeFloat, 32 | 64) => {}
+    fn ensure_renderable_format(format: EndpointAudioFormat) -> Result<(), String> {
+        match (format.encoding, format.bits_per_sample) {
+            (SampleEncoding::Pcm, 8) if format.valid_bits_per_sample == 8 => {}
+            (SampleEncoding::Pcm, 16 | 24 | 32) | (SampleEncoding::IeeeFloat, 32 | 64) => {}
             _ => {
                 return Err(format!(
                     "Unsupported output sample representation: {}-bit {}",
-                    bits_per_sample,
-                    encoding.label()
+                    format.bits_per_sample,
+                    format.encoding.label()
                 ));
             }
         }
-        Ok(EndpointFormat {
-            sample_rate,
-            channels,
-            bits_per_sample,
-            valid_bits,
-            block_align,
-            encoding,
-        })
+        Ok(())
     }
 
     fn write_sample(
         destination: *mut u8,
-        format: EndpointFormat,
+        format: EndpointAudioFormat,
         sample: f64,
     ) -> Result<(), String> {
         let sample = sample.clamp(-1.0, 1.0);
-        let shift = format.bits_per_sample - format.valid_bits;
+        let shift = format.bits_per_sample - format.valid_bits_per_sample;
         match (format.encoding, format.bits_per_sample) {
             (SampleEncoding::IeeeFloat, 32) => {
                 // SAFETY: the caller passes a frame slot with at least four writable bytes.
@@ -223,14 +131,14 @@ mod windows_output {
                 // SAFETY: the caller passes a frame slot with at least eight writable bytes.
                 unsafe { ptr::write_unaligned(destination.cast::<f64>(), sample) };
             }
-            (SampleEncoding::Pcm, 8) if format.valid_bits == 8 => {
+            (SampleEncoding::Pcm, 8) if format.valid_bits_per_sample == 8 => {
                 let midpoint = 1_i64 << 7;
                 let value = (sample * (midpoint - 1) as f64).round() as i64 + midpoint;
                 // SAFETY: 8-bit PCM occupies one writable byte.
                 unsafe { destination.write((value.clamp(0, 255)) as u8) };
             }
             (SampleEncoding::Pcm, 16 | 24 | 32) => {
-                let midpoint = 1_i64 << (format.valid_bits - 1);
+                let midpoint = 1_i64 << (format.valid_bits_per_sample - 1);
                 let signed = (sample * (midpoint - 1) as f64).round() as i64;
                 let aligned = (signed << shift) as i32;
                 match format.bits_per_sample {
@@ -259,7 +167,7 @@ mod windows_output {
         render_client: &IAudioRenderClient,
         frames: u32,
         first_frame: u64,
-        format: EndpointFormat,
+        format: EndpointAudioFormat,
     ) -> Result<(), String> {
         // SAFETY: the render client is initialized and grants exactly `frames` writable frames.
         let data = unsafe { render_client.GetBuffer(frames) }
@@ -340,7 +248,8 @@ mod windows_output {
             unsafe { audio_client.GetMixFormat() }
                 .map_err(|error| format!("Could not query output mix format: {error}"))?,
         );
-        let format = endpoint_format(mix_format.0)?;
+        let format = EndpointAudioFormat::from_wasapi(mix_format.0)?;
+        ensure_renderable_format(format)?;
         // SAFETY: initialize with the endpoint's live mix format for shared-mode rendering.
         unsafe {
             audio_client
@@ -400,10 +309,7 @@ mod windows_output {
             thread::sleep(POLL_INTERVAL);
         }
         Ok(OutputTestResult {
-            sample_rate: format.sample_rate,
-            channels: format.channels,
-            bits_per_sample: format.bits_per_sample,
-            encoding: format.encoding.label().into(),
+            format,
             frames_submitted: submitted_frames,
             tone_hz: TEST_TONE_HZ as u16,
             peak_dbfs: -36,
@@ -413,17 +319,18 @@ mod windows_output {
 
     #[cfg(test)]
     mod tests {
-        use super::{EndpointFormat, SampleEncoding, write_sample};
+        use super::{EndpointAudioFormat, SampleEncoding, write_sample};
 
         #[test]
         fn encodes_a_pcm16_test_sample() {
-            let format = EndpointFormat {
+            let format = EndpointAudioFormat {
                 sample_rate: 48_000,
                 channels: 1,
                 bits_per_sample: 16,
-                valid_bits: 16,
+                valid_bits_per_sample: 16,
                 block_align: 2,
                 encoding: SampleEncoding::Pcm,
+                channel_mask: None,
             };
             let mut destination = [0_u8; 2];
             write_sample(destination.as_mut_ptr(), format, 0.5)
@@ -433,13 +340,14 @@ mod windows_output {
 
         #[test]
         fn encodes_a_float32_test_sample() {
-            let format = EndpointFormat {
+            let format = EndpointAudioFormat {
                 sample_rate: 48_000,
                 channels: 1,
                 bits_per_sample: 32,
-                valid_bits: 32,
+                valid_bits_per_sample: 32,
                 block_align: 4,
                 encoding: SampleEncoding::IeeeFloat,
+                channel_mask: None,
             };
             let mut destination = [0_u8; 4];
             write_sample(destination.as_mut_ptr(), format, 0.25)
@@ -457,10 +365,8 @@ pub use windows_output::{OutputTestResult, test_audio_output};
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputTestResult {
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub bits_per_sample: u16,
-    pub encoding: String,
+    #[serde(flatten)]
+    pub format: crate::audio_format::EndpointAudioFormat,
     pub frames_submitted: u64,
     pub tone_hz: u16,
     pub peak_dbfs: i8,

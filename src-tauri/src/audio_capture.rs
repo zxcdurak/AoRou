@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod windows_capture {
+    use crate::audio_format::EndpointAudioFormat;
     use serde::Serialize;
     use std::{
         ptr, thread,
@@ -10,14 +11,14 @@ mod windows_capture {
             Media::Audio::{
                 AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, EDataFlow,
                 IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, IMMEndpoint,
-                MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eCapture, eRender,
+                MMDeviceEnumerator, WAVEFORMATEX, eCapture, eRender,
             },
             System::Com::{
                 CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
                 CoUninitialize,
             },
         },
-        core::{GUID, Interface, PCWSTR},
+        core::{Interface, PCWSTR},
     };
 
     const TEST_DURATION: Duration = Duration::from_secs(3);
@@ -28,11 +29,8 @@ mod windows_capture {
     #[derive(Debug, Clone, Serialize)]
     #[serde(rename_all = "camelCase")]
     pub struct MicrophoneTestResult {
-        pub sample_rate: u32,
-        pub channels: u16,
-        pub bits_per_sample: u16,
-        pub encoding: String,
-        pub block_align: u16,
+        #[serde(flatten)]
+        pub format: EndpointAudioFormat,
         pub packets: u64,
         pub frames: u64,
         pub silent_packets: u64,
@@ -109,74 +107,6 @@ mod windows_capture {
         }
     }
 
-    fn endpoint_format(format: *mut WAVEFORMATEX) -> Result<(u32, u16, u16, u16, String), String> {
-        if format.is_null() {
-            return Err("Windows returned an empty audio capture format".into());
-        }
-        // WAVEFORMATEX is packed, so copy it without forming references to packed fields.
-        // SAFETY: GetMixFormat returns a valid pointer to at least WAVEFORMATEX storage.
-        let base = unsafe { ptr::read_unaligned(format) };
-        let sample_rate = base.nSamplesPerSec;
-        let channels = base.nChannels;
-        let bits_per_sample = base.wBitsPerSample;
-        let block_align = base.nBlockAlign;
-        let bytes_per_sample = bits_per_sample.div_ceil(8);
-        let expected_align = u32::from(channels)
-            .checked_mul(u32::from(bytes_per_sample))
-            .ok_or_else(|| {
-                "Microphone format has an invalid channel count or bit depth".to_string()
-            })?;
-        if sample_rate == 0
-            || channels == 0
-            || bits_per_sample == 0
-            || block_align == 0
-            || u32::from(block_align) < expected_align
-        {
-            return Err("Windows returned an inconsistent audio capture format".into());
-        }
-        if u64::from(sample_rate) * u64::from(block_align) != u64::from(base.nAvgBytesPerSec) {
-            return Err("Windows returned inconsistent microphone byte-rate metadata".into());
-        }
-        let encoding = match base.wFormatTag {
-            1 => "PCM",
-            3 => "IEEE float",
-            0xfffe => {
-                if base.cbSize < 22 {
-                    return Err(
-                        "Windows returned a truncated extensible audio capture format".into(),
-                    );
-                }
-                // SAFETY: cbSize confirms the allocated mix format includes WAVEFORMATEXTENSIBLE.
-                let extended =
-                    unsafe { ptr::read_unaligned(format.cast::<WAVEFORMATEXTENSIBLE>()) };
-                let valid_bits = unsafe { extended.Samples.wValidBitsPerSample };
-                if valid_bits == 0 || valid_bits > bits_per_sample {
-                    return Err("Windows returned invalid extensible sample precision".into());
-                }
-                let pcm = windows::Win32::Media::KernelStreaming::KSDATAFORMAT_SUBTYPE_PCM;
-                let ieee_float = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
-                let subformat = extended.SubFormat;
-                if subformat == pcm {
-                    "PCM"
-                } else if subformat == ieee_float {
-                    "IEEE float"
-                } else {
-                    return Err(
-                        "The microphone uses an unsupported extensible sample format".into(),
-                    );
-                }
-            }
-            tag => return Err(format!("Unsupported audio capture format tag: {tag}")),
-        };
-        Ok((
-            sample_rate,
-            channels,
-            bits_per_sample,
-            block_align,
-            encoding.into(),
-        ))
-    }
-
     pub fn test_microphone(endpoint_id: String) -> Result<MicrophoneTestResult, String> {
         test_capture(endpoint_id, eCapture, 0, "microphone input")
     }
@@ -237,8 +167,7 @@ mod windows_capture {
             unsafe { audio_client.GetMixFormat() }
                 .map_err(|error| format!("Could not query microphone mix format: {error}"))?,
         );
-        let (sample_rate, channels, bits_per_sample, block_align, encoding) =
-            endpoint_format(mix_format.0)?;
+        let format = EndpointAudioFormat::from_wasapi(mix_format.0)?;
         // Shared mode uses the endpoint's returned mix format directly. This diagnostic probe
         // polls from a blocking worker and does not create an audio-engine callback.
         // SAFETY: the format is the live endpoint mix format and all durations/flags are valid
@@ -296,11 +225,7 @@ mod windows_capture {
             return Err("No microphone audio packets arrived during the three-second test".into());
         }
         Ok(MicrophoneTestResult {
-            sample_rate,
-            channels,
-            bits_per_sample,
-            encoding,
-            block_align,
+            format,
             packets: summary.packets,
             frames: summary.frames,
             silent_packets: summary.silent_packets,
@@ -313,26 +238,7 @@ mod windows_capture {
     mod tests {
         use super::{
             AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT, CaptureSummary,
-            endpoint_format,
         };
-        use windows::Win32::Media::Audio::WAVEFORMATEX;
-
-        #[test]
-        fn accepts_consistent_pcm_endpoint_format() {
-            let mut format = WAVEFORMATEX {
-                wFormatTag: 1,
-                nChannels: 2,
-                nSamplesPerSec: 48_000,
-                nAvgBytesPerSec: 192_000,
-                nBlockAlign: 4,
-                wBitsPerSample: 16,
-                cbSize: 0,
-            };
-            // SAFETY: format is a live WAVEFORMATEX value for the duration of this call.
-            let parsed = endpoint_format(std::ptr::addr_of_mut!(format))
-                .expect("consistent PCM format should parse");
-            assert_eq!(parsed, (48_000, 2, 16, 4, "PCM".into()));
-        }
 
         #[test]
         fn capture_summary_counts_frames_and_packet_flags() {
@@ -362,11 +268,8 @@ pub type LoopbackTestResult = MicrophoneTestResult;
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MicrophoneTestResult {
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub bits_per_sample: u16,
-    pub encoding: String,
-    pub block_align: u16,
+    #[serde(flatten)]
+    pub format: crate::audio_format::EndpointAudioFormat,
     pub packets: u64,
     pub frames: u64,
     pub silent_packets: u64,

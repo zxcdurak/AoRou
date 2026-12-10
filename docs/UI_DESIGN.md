@@ -160,11 +160,11 @@ The device picker shows:
 
 Keep unavailable and missing assignments visible. Preserve the assigned endpoint ID until the user explicitly chooses a replacement or clears it. Allow explicit device replacement. Provide keyboard access, visible focus, and a bounded scroll area for long endpoint lists. A device name may be unavailable; show a readable fallback label while retaining the endpoint ID.
 
-For microphone assignments, provide an explicit **Test microphone (3 sec)** action in the desktop app. Keep it disabled when no active input endpoint is assigned. Show progress, the endpoint's reported format, and packet/frame summary; explain that samples are discarded and never saved or sent to the UI. Never start capture when selecting a device or opening the app.
+For microphone assignments, provide an explicit **Test microphone (3 sec)** action in the desktop app. Keep it disabled when no active input endpoint is assigned. Show progress, the endpoint's reported format (including valid precision when it differs from container depth), and packet/frame summary; explain that samples are discarded and never saved or sent to the UI. Never start capture when selecting a device or opening the app.
 
-For output assignments, provide an explicit **Test output (3 sec)** action. Keep it disabled when no active render endpoint is assigned. Explain that it plays a low-level 440 Hz tone at −36 dBFS only after the user presses the button; show the endpoint's format and submitted frame count. Never change Windows audio settings or play the tone automatically.
+For output assignments, provide an explicit **Test output (3 sec)** action. Keep it disabled when no active render endpoint is assigned. Explain that it plays a low-level 440 Hz tone at −36 dBFS only after the user presses the button; show the endpoint's format (including valid precision when it differs from container depth) and submitted frame count. Never change Windows audio settings or play the tone automatically.
 
-For System Audio assignments, provide an explicit **Test loopback (3 sec)** action. Keep it disabled when no active render endpoint is assigned. Explain that output audio must be playing for non-silent packets; show format and packet/frame summary, and state that captured samples are discarded. Never start loopback automatically.
+For System Audio assignments, provide an explicit **Test loopback (3 sec)** action. Keep it disabled when no active render endpoint is assigned. Explain that output audio must be playing for non-silent packets; show format (including valid precision when it differs from container depth) and packet/frame summary, and state that captured samples are discarded. Never start loopback automatically.
 
 Do not display Create Virtual Microphone in the MVP.
 

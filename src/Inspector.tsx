@@ -4,11 +4,13 @@ import type { Band, GraphData, GraphNode } from './graph';
 import { defaultBands, eqResponse } from './graph';
 
 type AudioDevice = { id: string; name: string; direction: 'input' | 'output'; state: string; available: boolean };
-type MicrophoneTestResult = { sampleRate: number; channels: number; bitsPerSample: number; encoding: string; blockAlign: number; packets: number; frames: number; silentPackets: number; discontinuities: number; elapsedMs: number };
-type OutputTestResult = { sampleRate: number; channels: number; bitsPerSample: number; encoding: string; framesSubmitted: number; toneHz: number; peakDbfs: number; elapsedMs: number };
+type EndpointAudioFormat = { sampleRate: number; channels: number; bitsPerSample: number; validBitsPerSample: number; blockAlign: number; encoding: 'pcm' | 'ieeeFloat'; channelMask?: number };
+type MicrophoneTestResult = EndpointAudioFormat & { packets: number; frames: number; silentPackets: number; discontinuities: number; elapsedMs: number };
+type OutputTestResult = EndpointAudioFormat & { framesSubmitted: number; toneHz: number; peakDbfs: number; elapsedMs: number };
 type Props = { node?: GraphNode; onChange: (id: string, patch: Partial<GraphData>) => void };
 const bandNames = ['Low', 'Mid', 'High'];
 const formatDb = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)} dB`;
+const formatEndpointAudio = (format: EndpointAudioFormat) => `${format.sampleRate.toLocaleString()} Hz · ${format.channels} ch · ${format.bitsPerSample}-bit${format.validBitsPerSample !== format.bitsPerSample ? ` (${format.validBitsPerSample} valid)` : ''} ${format.encoding === 'ieeeFloat' ? 'IEEE float' : 'PCM'}`;
 
 function EqPlot({ bands, bypass }: { bands: Band[]; bypass: boolean }) {
   const width = 352, height = 158;
@@ -202,7 +204,7 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
       </button>
       <p className="inspector-hint">Starts only when pressed. Audio samples stay in Rust and are discarded; no audio is saved or sent to the UI.</p>
       {captureResult && <div className="device-test-result" role="status">
-        <strong>{captureResult.sampleRate.toLocaleString()} Hz · {captureResult.channels} ch · {captureResult.bitsPerSample}-bit {captureResult.encoding}</strong>
+        <strong>{formatEndpointAudio(captureResult)}</strong>
         <span>{captureResult.frames.toLocaleString()} frames · {captureResult.packets} packets · {captureResult.elapsedMs} ms</span>
         <span>{captureResult.silentPackets} silent packets · {captureResult.discontinuities} discontinuities</span>
       </div>}
@@ -214,7 +216,7 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
       </button>
       <p className="inspector-hint">Captures only this output endpoint while pressed. Audio stays in Rust and is discarded; play audio through this endpoint to see non-silent packets.</p>
       {loopbackResult && <div className="device-test-result" role="status">
-        <strong>{loopbackResult.sampleRate.toLocaleString()} Hz · {loopbackResult.channels} ch · {loopbackResult.bitsPerSample}-bit {loopbackResult.encoding}</strong>
+        <strong>{formatEndpointAudio(loopbackResult)}</strong>
         <span>{loopbackResult.frames.toLocaleString()} frames · {loopbackResult.packets} packets · {loopbackResult.elapsedMs} ms</span>
         <span>{loopbackResult.silentPackets} silent packets · {loopbackResult.discontinuities} discontinuities</span>
       </div>}
@@ -226,7 +228,7 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
       </button>
       <p className="inspector-hint">Plays a low-level 440 Hz tone at −36 dBFS only when pressed. It does not change Windows audio settings.</p>
       {outputResult && <div className="device-test-result" role="status">
-        <strong>{outputResult.sampleRate.toLocaleString()} Hz · {outputResult.channels} ch · {outputResult.bitsPerSample}-bit {outputResult.encoding}</strong>
+        <strong>{formatEndpointAudio(outputResult)}</strong>
         <span>{outputResult.toneHz} Hz tone · {outputResult.peakDbfs} dBFS</span>
         <span>{outputResult.framesSubmitted.toLocaleString()} frames submitted · {outputResult.elapsedMs} ms</span>
       </div>}
