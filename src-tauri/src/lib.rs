@@ -1,5 +1,8 @@
 use serde::Serialize;
 
+mod audio_capture;
+mod audio_output;
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioDevice {
@@ -14,12 +17,64 @@ pub struct AudioDevice {
 fn list_audio_devices() -> Result<Vec<AudioDevice>, String> {
     #[cfg(windows)]
     {
-        return windows_audio::list_audio_devices();
+        windows_audio::list_audio_devices()
     }
 
     #[cfg(not(windows))]
     {
         Err("Audio endpoint enumeration is supported on Windows only".into())
+    }
+}
+
+#[tauri::command]
+async fn test_microphone(
+    endpoint_id: String,
+) -> Result<audio_capture::MicrophoneTestResult, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || audio_capture::test_microphone(endpoint_id))
+            .await
+            .map_err(|error| format!("Microphone capture worker failed: {error}"))?
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = endpoint_id;
+        Err("Microphone capture is supported on Windows only".into())
+    }
+}
+
+#[tauri::command]
+async fn test_system_loopback(
+    endpoint_id: String,
+) -> Result<audio_capture::LoopbackTestResult, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || audio_capture::test_loopback(endpoint_id))
+            .await
+            .map_err(|error| format!("System loopback worker failed: {error}"))?
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = endpoint_id;
+        Err("System loopback testing is supported on Windows only".into())
+    }
+}
+
+#[tauri::command]
+async fn test_audio_output(endpoint_id: String) -> Result<audio_output::OutputTestResult, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || audio_output::test_audio_output(endpoint_id))
+            .await
+            .map_err(|error| format!("Audio output worker failed: {error}"))?
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = endpoint_id;
+        Err("Audio output testing is supported on Windows only".into())
     }
 }
 
@@ -205,7 +260,12 @@ mod windows_audio {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![list_audio_devices])
+        .invoke_handler(tauri::generate_handler![
+            list_audio_devices,
+            test_microphone,
+            test_system_loopback,
+            test_audio_output
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -23,10 +23,15 @@ basic checks run successfully.
 - [x] Enumerate output devices through Windows Core Audio
 - [x] Select endpoints by stable ID in the editor (in-memory graph state)
 - [x] Verify endpoint enumeration on real Windows audio hardware (56 endpoints found; 3 returned fallback labels when friendly-name reads failed)
-- [ ] Capture microphone audio
-- [ ] Render audio to an output
-- [ ] Investigate WASAPI loopback
-- [ ] Handle endpoint format negotiation
+- [x] Query the selected microphone's actual shared-mode format with `GetMixFormat`
+- [x] Implement an explicit three-second microphone packet-count diagnostic; discard sample contents in Rust
+- [x] Verify the microphone diagnostic on Windows hardware (48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3 s; 0 silent packets; 1 discontinuity reported)
+- [x] Implement an explicit three-second WASAPI output tone probe at −36 dBFS
+- [x] Verify the output tone probe on Windows hardware (48 kHz, stereo, 32-bit IEEE float; 144,000 frames submitted at 440 Hz / −36 dBFS in 2,988 ms)
+- [ ] Render processed graph audio to an output (graph integration)
+- [x] Implement an explicit three-second WASAPI loopback packet diagnostic; discard sample contents in Rust
+- [x] Verify loopback packets on Windows hardware while audio is playing through the selected output (48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3,001 ms; 0 silent packets; 1 discontinuity reported)
+- [ ] Handle endpoint format negotiation across capture, render, and engine formats
 - [ ] Handle device disconnection
 - [ ] Test independent endpoint clocks
 - [ ] Investigate bounded resampling

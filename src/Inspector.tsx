@@ -4,6 +4,8 @@ import type { Band, GraphData, GraphNode } from './graph';
 import { defaultBands, eqResponse } from './graph';
 
 type AudioDevice = { id: string; name: string; direction: 'input' | 'output'; state: string; available: boolean };
+type MicrophoneTestResult = { sampleRate: number; channels: number; bitsPerSample: number; encoding: string; blockAlign: number; packets: number; frames: number; silentPackets: number; discontinuities: number; elapsedMs: number };
+type OutputTestResult = { sampleRate: number; channels: number; bitsPerSample: number; encoding: string; framesSubmitted: number; toneHz: number; peakDbfs: number; elapsedMs: number };
 type Props = { node?: GraphNode; onChange: (id: string, patch: Partial<GraphData>) => void };
 const bandNames = ['Low', 'Mid', 'High'];
 const formatDb = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)} dB`;
@@ -47,6 +49,15 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [showUnavailable, setShowUnavailable] = useState(false);
+  const [captureRunning, setCaptureRunning] = useState(false);
+  const [captureResult, setCaptureResult] = useState<MicrophoneTestResult | null>(null);
+  const [captureError, setCaptureError] = useState('');
+  const [outputRunning, setOutputRunning] = useState(false);
+  const [outputResult, setOutputResult] = useState<OutputTestResult | null>(null);
+  const [outputError, setOutputError] = useState('');
+  const [loopbackRunning, setLoopbackRunning] = useState(false);
+  const [loopbackResult, setLoopbackResult] = useState<MicrophoneTestResult | null>(null);
+  const [loopbackError, setLoopbackError] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -88,6 +99,48 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
   }, [open]);
 
   const close = () => { setOpen(false); triggerRef.current?.focus(); };
+  const runMicrophoneTest = async () => {
+    if (!data.deviceId || !selected?.available || !isTauri() || captureRunning) return;
+    setCaptureRunning(true);
+    setCaptureResult(null);
+    setCaptureError('');
+    try {
+      const result = await invoke<MicrophoneTestResult>('test_microphone', { endpointId: data.deviceId });
+      setCaptureResult(result);
+    } catch (error) {
+      setCaptureError(String(error));
+    } finally {
+      setCaptureRunning(false);
+    }
+  };
+  const runOutputTest = async () => {
+    if (!data.deviceId || !selected?.available || !isTauri() || outputRunning) return;
+    setOutputRunning(true);
+    setOutputResult(null);
+    setOutputError('');
+    try {
+      const result = await invoke<OutputTestResult>('test_audio_output', { endpointId: data.deviceId });
+      setOutputResult(result);
+    } catch (error) {
+      setOutputError(String(error));
+    } finally {
+      setOutputRunning(false);
+    }
+  };
+  const runLoopbackTest = async () => {
+    if (!data.deviceId || !selected?.available || !isTauri() || loopbackRunning) return;
+    setLoopbackRunning(true);
+    setLoopbackResult(null);
+    setLoopbackError('');
+    try {
+      const result = await invoke<MicrophoneTestResult>('test_system_loopback', { endpointId: data.deviceId });
+      setLoopbackResult(result);
+    } catch (error) {
+      setLoopbackError(String(error));
+    } finally {
+      setLoopbackRunning(false);
+    }
+  };
   const choose = (item?: AudioDevice) => {
     onChange(node.id, { deviceId: item?.id, device: item?.name ?? `${data.label} · unassigned` });
     close();
@@ -109,7 +162,7 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
     key={item.id}
     type="button"
     className={`device-option${item.id === data.deviceId ? ' is-selected' : ''}${item.available ? '' : ' is-unavailable'}`}
-    disabled={!item.available}
+    disabled={!item.available || captureRunning || outputRunning || loopbackRunning}
     data-available-device={item.available ? '' : undefined}
     title={`Endpoint ID: ${item.id}`}
     aria-label={`${item.name}, ${label.toLowerCase()}, ${deviceStateLabel(item.state)}${item.id === data.deviceId ? ', selected' : ''}, endpoint ID ${item.id}`}
@@ -124,13 +177,13 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
       <button ref={triggerRef} type="button" className="device-trigger" aria-expanded={open} aria-controls={panelId} aria-label={`${label} device: ${selectedName}. ${selectedStatus}. Choose device`} onClick={() => { setOpen(!open); setQuery(''); setShowUnavailable(false); }}>
         <span className="device-trigger-copy"><span className="device-trigger-name" title={selectedName}>{selectedName}</span><span className="device-trigger-state">{label} · {selectedStatus}{selected && idHint(selected) ? ` · ${idHint(selected)}` : ''}</span></span><span className="device-trigger-chevron" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
-      <button className="device-refresh" type="button" onClick={refreshDevices} disabled={deviceLoading || !isTauri()} title={isTauri() ? 'Refresh Windows audio endpoints' : 'Available in the desktop app'}>Refresh</button>
+      <button className="device-refresh" type="button" onClick={refreshDevices} disabled={deviceLoading || !isTauri() || captureRunning || outputRunning || loopbackRunning} title={isTauri() ? 'Refresh Windows audio endpoints' : 'Available in the desktop app'}>Refresh</button>
     </div>
     {open && <div className="device-picker-panel" id={panelId} onKeyDown={onPickerKeyDown}>
       <label className="device-search-label" htmlFor={`${panelId}-search`}>{label} devices · {available.length} available</label>
       <input id={`${panelId}-search`} ref={searchRef} className="device-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name or endpoint ID" />
       <div className="device-list">
-        <button type="button" className="device-option device-clear" onClick={() => choose()}><span>Unassigned</span><span>{!data.deviceId ? 'Selected' : 'Clear assignment'}</span></button>
+        <button type="button" className="device-option device-clear" disabled={captureRunning || outputRunning || loopbackRunning} onClick={() => choose()}><span>Unassigned</span><span>{!data.deviceId ? 'Selected' : 'Clear assignment'}</span></button>
         {data.deviceId && !selected && <div className="device-missing"><strong>{data.device}</strong><span>Previously assigned · {deviceStatus ? 'Status unavailable' : 'Missing from Windows'}</span></div>}
         {matchingAvailable.map(renderDevice)}
         {!matchingAvailable.length && <p className="device-empty">{normalizedQuery ? 'No available devices match this search.' : deviceLoading ? 'Loading devices…' : 'No available devices found.'}</p>}
@@ -143,6 +196,42 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
       </div>
     </div>}
     <p className="inspector-hint" role="status">{deviceStatus || `${available.length} available · ${unavailable.length} unavailable`}{deviceStatus.endsWith('.') ? '' : '.'} {data.kind === 'system' ? 'Loopback capture is not active.' : 'Selecting a device does not start audio capture or playback.'}</p>
+    {data.kind === 'microphone' && <div className="device-test">
+      <button type="button" className="device-test-button" onClick={runMicrophoneTest} disabled={!isTauri() || !data.deviceId || !selected?.available || deviceLoading || captureRunning || loopbackRunning}>
+        {captureRunning ? 'Capturing for 3 seconds…' : 'Test microphone (3 sec)'}
+      </button>
+      <p className="inspector-hint">Starts only when pressed. Audio samples stay in Rust and are discarded; no audio is saved or sent to the UI.</p>
+      {captureResult && <div className="device-test-result" role="status">
+        <strong>{captureResult.sampleRate.toLocaleString()} Hz · {captureResult.channels} ch · {captureResult.bitsPerSample}-bit {captureResult.encoding}</strong>
+        <span>{captureResult.frames.toLocaleString()} frames · {captureResult.packets} packets · {captureResult.elapsedMs} ms</span>
+        <span>{captureResult.silentPackets} silent packets · {captureResult.discontinuities} discontinuities</span>
+      </div>}
+      {captureError && <p className="device-test-error" role="alert">Microphone test failed: {captureError}</p>}
+    </div>}
+    {data.kind === 'system' && <div className="device-test">
+      <button type="button" className="device-test-button" onClick={runLoopbackTest} disabled={!isTauri() || !data.deviceId || !selected?.available || deviceLoading || loopbackRunning}>
+        {loopbackRunning ? 'Capturing loopback…' : 'Test loopback (3 sec)'}
+      </button>
+      <p className="inspector-hint">Captures only this output endpoint while pressed. Audio stays in Rust and is discarded; play audio through this endpoint to see non-silent packets.</p>
+      {loopbackResult && <div className="device-test-result" role="status">
+        <strong>{loopbackResult.sampleRate.toLocaleString()} Hz · {loopbackResult.channels} ch · {loopbackResult.bitsPerSample}-bit {loopbackResult.encoding}</strong>
+        <span>{loopbackResult.frames.toLocaleString()} frames · {loopbackResult.packets} packets · {loopbackResult.elapsedMs} ms</span>
+        <span>{loopbackResult.silentPackets} silent packets · {loopbackResult.discontinuities} discontinuities</span>
+      </div>}
+      {loopbackError && <p className="device-test-error" role="alert">Loopback test failed: {loopbackError}</p>}
+    </div>}
+    {data.kind === 'output' && <div className="device-test">
+      <button type="button" className="device-test-button" onClick={runOutputTest} disabled={!isTauri() || !data.deviceId || !selected?.available || deviceLoading || outputRunning || captureRunning || loopbackRunning}>
+        {outputRunning ? 'Playing test tone…' : 'Test output (3 sec)'}
+      </button>
+      <p className="inspector-hint">Plays a low-level 440 Hz tone at −36 dBFS only when pressed. It does not change Windows audio settings.</p>
+      {outputResult && <div className="device-test-result" role="status">
+        <strong>{outputResult.sampleRate.toLocaleString()} Hz · {outputResult.channels} ch · {outputResult.bitsPerSample}-bit {outputResult.encoding}</strong>
+        <span>{outputResult.toneHz} Hz tone · {outputResult.peakDbfs} dBFS</span>
+        <span>{outputResult.framesSubmitted.toLocaleString()} frames submitted · {outputResult.elapsedMs} ms</span>
+      </div>}
+      {outputError && <p className="device-test-error" role="alert">Output test failed: {outputError}</p>}
+    </div>}
   </div>;
 }
 

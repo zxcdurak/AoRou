@@ -32,13 +32,13 @@ System Audio -> Mixer -> Headphones
 
 ## 3. MVP features
 
-Status: M0 completed; M2 graph editing model and validation are present in the frontend. Audio backend and DSP are not implemented.
+Status: M0 completed; M2 graph editing model and validation are present in the frontend. User-triggered microphone capture and output-tone diagnostics are implemented; the audio engine and DSP are not implemented.
 
 FR-01: Enumerate available Windows audio input devices. [Implemented and verified on Windows hardware]
 FR-02: Enumerate available Windows audio output devices. [Implemented and verified on Windows hardware]
-FR-03: Capture audio from selected microphone endpoints. [Planned]
-FR-04: Capture system playback audio using supported WASAPI loopback endpoints. [Planned]
-FR-05: Render processed audio to selected output endpoints. [Planned]
+FR-03: Capture audio from selected microphone endpoints. [Three-second diagnostic probe implemented and verified on a Windows endpoint: 48 kHz, stereo, 32-bit IEEE float; 143,520 frames, 299 packets, zero silent packets, one discontinuity in 3,000 ms. The probe reports format and packet counts only; graph processing is not implemented.]
+FR-04: Capture system playback audio using supported WASAPI loopback endpoints. [An explicit three-second packet-summary diagnostic is implemented and verified on Windows hardware while audio was playing through the selected output: 48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3,001 ms; zero silent packets and one discontinuity. Sample contents are discarded and not sent through IPC.]
+FR-05: Render processed audio to selected output endpoints. [A three-second output-only test tone probe is implemented and hardware-verified at 48 kHz, stereo, 32-bit IEEE float (144,000 frames submitted in 2,988 ms). Rendering processed graph audio remains unimplemented.]
 FR-06: Support output to third-party virtual audio cable devices already installed in Windows. [Planned]
 FR-07: Build and edit audio graphs with nodes and connections. [Completed]
 FR-08: Support one-to-many routing (fan-out). [Completed]

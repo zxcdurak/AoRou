@@ -34,3 +34,10 @@
 .device-picker .inspector-hint { margin: 10px 0 0; color: var(--secondary); }
 .device-picker .device-refresh { min-height: 48px; color: var(--text); }
 @media (max-width: 1000px) { .device-picker-row { flex-direction: column; } .device-picker .device-refresh { min-height: 32px; } .device-option-main { flex-direction: column; gap: 3px; } }
+.device-test { display: grid; gap: 8px; margin-top: 12px; }
+.device-test-button { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid var(--blue); border-radius: 3px; background: #203239; color: var(--text); font: 11px var(--mono); }
+.device-test-button:hover:not(:disabled) { background: #2a4149; }
+.device-test .inspector-hint { margin: 0; font-size: 11px; }
+.device-test-result { display: grid; gap: 5px; padding: 10px; border: 1px solid var(--green); border-radius: 3px; background: #1d2924; color: var(--secondary); font: 10px/1.5 var(--mono); overflow-wrap: anywhere; }
+.device-test-result strong { color: var(--text); font-size: 11px; }
+.device-test-error { margin: 0; padding: 9px; border: 1px solid #d47c7c; border-radius: 3px; color: #f0aaaa; line-height: 1.5; overflow-wrap: anywhere; }
