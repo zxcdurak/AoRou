@@ -32,11 +32,11 @@ System Audio -> Mixer -> Headphones
 
 ## 3. MVP features
 
-Status: M0 completed; M2 graph editing and frontend validation are present. Rust now compiles and executes bounded graph blocks using preallocated buffers for Gain, Mute, Mixer, EQ, and Channel Mapper nodes, with offline tests. UI graph transfer, WASAPI graph I/O, and the real-time engine are not implemented.
+Status: M0 completed; M2 graph editing and frontend validation are present. Rust compiles and executes bounded graph blocks using preallocated buffers for Gain, Mute, Mixer, EQ, Limiter, Meter, and Channel Mapper nodes, with deterministic DSP tests. UI graph transfer, WASAPI graph I/O, and the real-time engine are not implemented.
 
 FR-01: Enumerate available Windows audio input devices. [Implemented and verified on Windows hardware]
 FR-02: Enumerate available Windows audio output devices. [Implemented and verified on Windows hardware]
-FR-03: Capture audio from selected microphone endpoints. [Three-second diagnostic probe implemented and hardware-verified. The initial result was 48 kHz, stereo, 32-bit IEEE float; 143,520 frames, 299 packets, zero silent packets, one discontinuity in 3,000 ms. A follow-up input probe reported the same format, 143,503 frames across 299 packets in 3,004 ms, zero silent packets, and one discontinuity. The probes report format and packet counts only; graph processing is not implemented.]
+FR-03: Capture audio from selected microphone endpoints. [Three-second diagnostic probe implemented and hardware-verified. The initial result was 48 kHz, stereo, 32-bit IEEE float; 143,520 frames, 299 packets, zero silent packets, one discontinuity in 3,000 ms. A follow-up input probe reported the same format, 143,503 frames across 299 packets in 3,004 ms, zero silent packets, and one discontinuity. The probes report format and packet counts only; they are separate from Rust graph processing, which currently handles caller-supplied offline blocks and is not connected to WASAPI.]
 FR-04: Capture system playback audio using supported WASAPI loopback endpoints. [An explicit three-second packet-summary diagnostic is implemented and verified on Windows hardware while audio was playing through the selected output: 48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3,001 ms; zero silent packets and one discontinuity. Sample contents are discarded and not sent through IPC.]
 FR-05: Render processed audio to selected output endpoints. [A three-second output-only test tone probe is implemented and hardware-verified at 48 kHz, stereo, 32-bit IEEE float (144,000 frames submitted in 2,988 ms). Three follow-up output probe runs reported the same format and 144,000 frames submitted in 2,975–2,991 ms. Rendering processed graph audio remains unimplemented.]
 FR-06: Provide AuRou-owned virtual audio cable pairs that appear as Windows playback and recording endpoints, with no third-party cable dependency. [Planned; driver and engine not implemented]
@@ -45,8 +45,8 @@ FR-08: Support one-to-many routing (fan-out). [Completed]
 FR-09: Combine multiple sources through an explicit Mixer node. [Completed]
 FR-10: Validate graph structure and port compatibility. [Completed]
 FR-11: Reject unsupported cycles and invalid connections. [Completed]
-FR-12: Provide essential DSP processing nodes. [Rust block execution connects Gain, Mute, Mixer, three-band peaking EQ, and mono-to-stereo Channel Mapper nodes with deterministic tests; transfer from frontend graph state and WASAPI graph I/O remain pending]
-FR-13: Display aggregated signal activity and audio meters. [Pending backend]
+FR-12: Provide essential DSP processing nodes. [Rust block execution connects Gain, Mute, Mixer, three-band peaking EQ, linked-channel sample-peak Limiter, pass-through Meter, and mono-to-stereo Channel Mapper nodes with deterministic tests; transfer from frontend graph state and WASAPI graph I/O remain pending]
+FR-13: Display aggregated signal activity and audio meters. [Rust Meter reports peak, RMS, dBFS, and clipping for the most recently processed block; frontend display and bounded engine telemetry are pending]
 FR-14: Support start, stop, and global output mute. [Pending backend]
 FR-15: Show unavailable devices without deleting graph nodes. [Implemented in the editor: unavailable and missing assignments remain visible; project persistence is pending]
 FR-16: Save and load versioned local project files. [Pending]

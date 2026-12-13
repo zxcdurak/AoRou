@@ -61,7 +61,9 @@ Do not develop a custom driver in M1.
 - [x] Model Channel Mapper in the editor graph
 - [x] Implement Channel Mapper mono-to-stereo audio processing
 - [x] Implement three-band peaking EQ audio processing
-- [ ] Implement Meter and Limiter audio processing
+- [x] Implement Meter block peak/RMS reporting and linked-channel sample-peak Limiter DSP
+  - Meter readings are queried from the Rust block executor; UI telemetry remains a later integration task
+  - Limiter uses instant attack and exponential release; true-peak oversampling is not implemented
 - [x] Build deterministic graph validation and offline DSP unit tests
 - [ ] Define versioned project schema
 

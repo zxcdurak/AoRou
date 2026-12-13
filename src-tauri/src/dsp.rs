@@ -16,6 +16,9 @@ pub enum DspError {
     InvalidQ,
     EqGainOutOfRange,
     InvalidBandIndex,
+    InvalidMeterChannelCount,
+    LimiterCeilingOutOfRange,
+    LimiterReleaseOutOfRange,
 }
 
 impl Display for DspError {
@@ -45,6 +48,15 @@ impl Display for DspError {
             Self::EqGainOutOfRange => formatter.write_str("EQ gain must be between -24 and +24 dB"),
             Self::InvalidBandIndex => {
                 formatter.write_str("EQ band index must be in the range 0..3")
+            }
+            Self::InvalidMeterChannelCount => formatter.write_str(
+                "Meter channel count must be mono or stereo and match the sample buffer",
+            ),
+            Self::LimiterCeilingOutOfRange => {
+                formatter.write_str("Limiter ceiling must be finite and between -24 and 0 dBFS")
+            }
+            Self::LimiterReleaseOutOfRange => {
+                formatter.write_str("Limiter release must be finite and between 1 and 1000 ms")
             }
         }
     }
@@ -280,6 +292,166 @@ impl ParametricEqProcessor {
     }
 }
 
+const METER_FLOOR_DBFS: f32 = -120.0;
+const MIN_LIMITER_CEILING_DBFS: f32 = -24.0;
+const MAX_LIMITER_RELEASE_MS: f32 = 1_000.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeterReading {
+    pub peak_linear: f32,
+    pub rms_linear: f32,
+    pub peak_dbfs: f32,
+    pub rms_dbfs: f32,
+    pub clipping: bool,
+}
+
+impl Default for MeterReading {
+    fn default() -> Self {
+        Self {
+            peak_linear: 0.0,
+            rms_linear: 0.0,
+            peak_dbfs: METER_FLOOR_DBFS,
+            rms_dbfs: METER_FLOOR_DBFS,
+            clipping: false,
+        }
+    }
+}
+
+/// Measures one bounded block and passes sanitized samples through unchanged.
+#[derive(Debug, Clone, Copy)]
+pub struct MeterProcessor {
+    channels: usize,
+    reading: MeterReading,
+}
+
+impl MeterProcessor {
+    pub fn new(channels: usize) -> Result<Self, DspError> {
+        if channels != 1 && channels != 2 {
+            return Err(DspError::InvalidMeterChannelCount);
+        }
+        Ok(Self {
+            channels,
+            reading: MeterReading::default(),
+        })
+    }
+
+    pub fn reading(&self) -> MeterReading {
+        self.reading
+    }
+
+    /// Measures interleaved samples; non-finite samples count as silence.
+    pub fn process(&mut self, samples: &mut [f32]) -> Result<(), DspError> {
+        if !samples.len().is_multiple_of(self.channels) {
+            return Err(DspError::BufferLengthMismatch);
+        }
+        let mut peak = 0.0_f32;
+        let mut sum_squares = 0.0_f64;
+        for sample in samples.iter_mut() {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
+            let magnitude = sample.abs();
+            peak = peak.max(magnitude);
+            sum_squares += f64::from(*sample) * f64::from(*sample);
+        }
+        let rms = if samples.is_empty() {
+            0.0
+        } else {
+            (sum_squares / samples.len() as f64).sqrt() as f32
+        };
+        self.reading = MeterReading {
+            peak_linear: peak,
+            rms_linear: rms,
+            peak_dbfs: linear_to_dbfs(peak),
+            rms_dbfs: linear_to_dbfs(rms),
+            clipping: peak >= 1.0,
+        };
+        Ok(())
+    }
+}
+
+fn linear_to_dbfs(amplitude: f32) -> f32 {
+    if amplitude <= 0.0 {
+        METER_FLOOR_DBFS
+    } else {
+        (20.0 * amplitude.log10()).max(METER_FLOOR_DBFS)
+    }
+}
+
+/// A linked-channel sample-peak limiter with instant attack and exponential release.
+/// This is a bounded sample-peak limiter, not an oversampled true-peak limiter.
+#[derive(Debug, Clone, Copy)]
+pub struct LimiterProcessor {
+    channels: usize,
+    ceiling_linear: f32,
+    release_coefficient: f32,
+    current_gain: f32,
+}
+
+impl LimiterProcessor {
+    pub fn new(
+        sample_rate_hz: f32,
+        channels: usize,
+        ceiling_dbfs: f32,
+        release_ms: f32,
+    ) -> Result<Self, DspError> {
+        if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
+            return Err(DspError::InvalidSampleRate);
+        }
+        if channels != 1 && channels != 2 {
+            return Err(DspError::InvalidChannelCount);
+        }
+        if !ceiling_dbfs.is_finite() || !(MIN_LIMITER_CEILING_DBFS..=0.0).contains(&ceiling_dbfs) {
+            return Err(DspError::LimiterCeilingOutOfRange);
+        }
+        if !release_ms.is_finite() || !(1.0..=MAX_LIMITER_RELEASE_MS).contains(&release_ms) {
+            return Err(DspError::LimiterReleaseOutOfRange);
+        }
+        let release_seconds = release_ms / 1_000.0;
+        let release_coefficient = (-1.0 / (sample_rate_hz * release_seconds)).exp();
+        Ok(Self {
+            channels,
+            ceiling_linear: 10.0_f32.powf(ceiling_dbfs / 20.0),
+            release_coefficient,
+            current_gain: 1.0,
+        })
+    }
+
+    /// Limits interleaved mono/stereo samples without allocation; stereo gain is linked.
+    pub fn process(&mut self, samples: &mut [f32]) -> Result<(), DspError> {
+        if !samples.len().is_multiple_of(self.channels) {
+            return Err(DspError::BufferLengthMismatch);
+        }
+        for frame in samples.chunks_exact_mut(self.channels) {
+            let mut frame_peak = 0.0_f32;
+            for sample in frame.iter_mut() {
+                if !sample.is_finite() {
+                    *sample = 0.0;
+                }
+                frame_peak = frame_peak.max(sample.abs());
+            }
+            let required_gain = if frame_peak > self.ceiling_linear {
+                self.ceiling_linear / frame_peak
+            } else {
+                1.0
+            };
+            if required_gain < self.current_gain {
+                self.current_gain = required_gain;
+            } else {
+                self.current_gain =
+                    required_gain + self.release_coefficient * (self.current_gain - required_gain);
+            }
+            for sample in frame {
+                *sample *= self.current_gain;
+                if !sample.is_finite() {
+                    *sample = 0.0;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ChannelMapperProcessor;
 
@@ -301,8 +473,8 @@ impl ChannelMapperProcessor {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChannelMapperProcessor, DspError, EqBandParameters, GainProcessor, MuteProcessor,
-        ParametricEqProcessor, mix,
+        ChannelMapperProcessor, DspError, EqBandParameters, GainProcessor, LimiterProcessor,
+        MeterProcessor, MuteProcessor, ParametricEqProcessor, mix,
     };
 
     fn flat_eq_bands() -> [EqBandParameters; 3] {
@@ -395,6 +567,65 @@ mod tests {
         let mut output = [0.0; 3];
         mix(&[&input], &mut output).unwrap();
         assert_eq!(output, [0.25, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn meter_reports_block_peak_rms_and_clipping_then_resets_on_silence() {
+        let mut meter = MeterProcessor::new(2).unwrap();
+        let mut samples = [-1.0, 0.5, f32::NAN, f32::INFINITY];
+        meter.process(&mut samples).unwrap();
+        assert_eq!(samples, [-1.0, 0.5, 0.0, 0.0]);
+        let reading = meter.reading();
+        assert_eq!(reading.peak_linear, 1.0);
+        assert!((reading.rms_linear - (1.25_f32 / 4.0).sqrt()).abs() < 0.0001);
+        assert_eq!(reading.peak_dbfs, 0.0);
+        assert!(reading.clipping);
+
+        meter.process(&mut [0.0; 4]).unwrap();
+        let silence = meter.reading();
+        assert_eq!(silence.peak_linear, 0.0);
+        assert_eq!(silence.rms_linear, 0.0);
+        assert_eq!(silence.peak_dbfs, -120.0);
+        assert!(!silence.clipping);
+        assert_eq!(
+            meter.process(&mut [0.0]),
+            Err(DspError::BufferLengthMismatch)
+        );
+        assert_eq!(
+            MeterProcessor::new(3).map(|_| ()),
+            Err(DspError::InvalidMeterChannelCount)
+        );
+    }
+
+    #[test]
+    fn limiter_applies_instant_linked_stereo_attack_and_smooth_release() {
+        let mut limiter = LimiterProcessor::new(1_000.0, 2, -6.0, 100.0).unwrap();
+        let mut samples = [1.0, -0.25, 0.25, 0.25, 2.0, 0.5];
+        limiter.process(&mut samples).unwrap();
+        let ceiling = 10.0_f32.powf(-6.0 / 20.0);
+        assert!((samples[0] - ceiling).abs() < 0.0001);
+        assert!((samples[1] + ceiling * 0.25).abs() < 0.0001);
+        assert!(samples[2].abs() <= 0.25);
+        assert!(samples[4].abs() <= ceiling);
+        assert!(samples.iter().all(|sample| sample.is_finite()));
+        assert_eq!(
+            limiter.process(&mut [0.0]),
+            Err(DspError::BufferLengthMismatch)
+        );
+
+        let mut invalid = [0.0; 2];
+        assert_eq!(
+            LimiterProcessor::new(48_000.0, 2, 1.0, 100.0).map(|_| ()),
+            Err(DspError::LimiterCeilingOutOfRange)
+        );
+        assert_eq!(
+            LimiterProcessor::new(48_000.0, 2, -3.0, 0.0).map(|_| ()),
+            Err(DspError::LimiterReleaseOutOfRange)
+        );
+        let mut clean_limiter = LimiterProcessor::new(48_000.0, 2, -3.0, 100.0).unwrap();
+        invalid.copy_from_slice(&[f32::NAN, f32::INFINITY]);
+        clean_limiter.process(&mut invalid).unwrap();
+        assert_eq!(invalid, [0.0, 0.0]);
     }
 
     #[test]

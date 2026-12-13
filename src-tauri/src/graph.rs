@@ -39,6 +39,14 @@ pub enum NodeKind {
         channels: ChannelLayout,
         input_count: u8,
     },
+    Limiter {
+        channels: ChannelLayout,
+        ceiling_dbfs: f32,
+        release_ms: f32,
+    },
+    Meter {
+        channels: ChannelLayout,
+    },
     ChannelMapper,
     Output {
         channels: ChannelLayout,
@@ -73,6 +81,8 @@ impl NodeKind {
             | Self::Mute { channels, .. }
             | Self::Eq { channels, .. }
             | Self::Mixer { channels, .. }
+            | Self::Limiter { channels, .. }
+            | Self::Meter { channels }
             | Self::Output { channels } => channels.count(),
         }
     }
@@ -83,6 +93,8 @@ impl NodeKind {
                 Self::Gain { channels, .. }
                 | Self::Mute { channels, .. }
                 | Self::Eq { channels, .. }
+                | Self::Limiter { channels, .. }
+                | Self::Meter { channels }
                 | Self::Output { channels },
                 "in",
             ) => Some(channels),
@@ -105,7 +117,9 @@ impl NodeKind {
                 | Self::Gain { channels, .. }
                 | Self::Mute { channels, .. }
                 | Self::Eq { channels, .. }
-                | Self::Mixer { channels, .. },
+                | Self::Mixer { channels, .. }
+                | Self::Limiter { channels, .. }
+                | Self::Meter { channels },
                 "out",
             ) => Some(channels),
             (Self::ChannelMapper, "out") => Some(ChannelLayout::Stereo),

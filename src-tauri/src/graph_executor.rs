@@ -1,5 +1,6 @@
 use crate::dsp::{
-    ChannelMapperProcessor, DspError, GainProcessor, MuteProcessor, ParametricEqProcessor,
+    ChannelMapperProcessor, DspError, GainProcessor, LimiterProcessor, MeterProcessor,
+    MeterReading, MuteProcessor, ParametricEqProcessor,
 };
 use crate::graph::{Graph, GraphError, GraphNode, NodeKind};
 use std::error::Error;
@@ -99,6 +100,8 @@ enum Processor {
     Gain(GainProcessor),
     Mute(MuteProcessor),
     Eq(ParametricEqProcessor),
+    Limiter(LimiterProcessor),
+    Meter(MeterProcessor),
     Mixer,
     ChannelMapper(ChannelMapperProcessor),
     Output,
@@ -288,6 +291,14 @@ impl GraphProcessor {
                     copy_upstream(buffers, input_sources, node_id, node_index, output_len)?;
                     processor.process(&mut buffers[node_index][..output_len])?;
                 }
+                Processor::Limiter(processor) => {
+                    copy_upstream(buffers, input_sources, node_id, node_index, output_len)?;
+                    processor.process(&mut buffers[node_index][..output_len])?;
+                }
+                Processor::Meter(processor) => {
+                    copy_upstream(buffers, input_sources, node_id, node_index, output_len)?;
+                    processor.process(&mut buffers[node_index][..output_len])?;
+                }
                 Processor::Mixer => {
                     buffers[node_index][..output_len].fill(0.0);
                     for source in input_sources.iter().flatten().copied() {
@@ -353,6 +364,46 @@ impl GraphProcessor {
         Ok(())
     }
 
+    pub fn meter_reading(&self, node_id: &str) -> Result<MeterReading, GraphExecutionError> {
+        let node = self
+            .nodes
+            .iter()
+            .find(|node| node.id == node_id)
+            .ok_or_else(|| GraphExecutionError::UnknownNode(node_id.to_owned()))?;
+        let Processor::Meter(processor) = &node.processor else {
+            return Err(GraphExecutionError::WrongNodeKind {
+                node: node_id.to_owned(),
+                expected: "Meter",
+            });
+        };
+        Ok(processor.reading())
+    }
+
+    pub fn set_limiter_parameters(
+        &mut self,
+        node_id: &str,
+        ceiling_dbfs: f32,
+        release_ms: f32,
+    ) -> Result<(), GraphExecutionError> {
+        let sample_rate_hz = self.sample_rate_hz;
+        let node = self.runtime_node_mut(node_id)?;
+        let NodeKind::Limiter { channels, .. } = node.kind else {
+            return Err(GraphExecutionError::WrongNodeKind {
+                node: node_id.to_owned(),
+                expected: "Limiter",
+            });
+        };
+        let Processor::Limiter(processor) = &mut node.processor else {
+            return Err(GraphExecutionError::WrongNodeKind {
+                node: node_id.to_owned(),
+                expected: "Limiter",
+            });
+        };
+        *processor =
+            LimiterProcessor::new(sample_rate_hz, channels.count(), ceiling_dbfs, release_ms)?;
+        Ok(())
+    }
+
     fn runtime_node_mut(&mut self, node_id: &str) -> Result<&mut RuntimeNode, GraphExecutionError> {
         self.nodes
             .iter_mut()
@@ -371,6 +422,17 @@ fn make_processor(node: &GraphNode, sample_rate_hz: f32) -> Result<Processor, Gr
             channels.count(),
             bands,
         )?),
+        NodeKind::Limiter {
+            channels,
+            ceiling_dbfs,
+            release_ms,
+        } => Processor::Limiter(LimiterProcessor::new(
+            sample_rate_hz,
+            channels.count(),
+            ceiling_dbfs,
+            release_ms,
+        )?),
+        NodeKind::Meter { channels } => Processor::Meter(MeterProcessor::new(channels.count())?),
         NodeKind::Mixer { .. } => Processor::Mixer,
         NodeKind::ChannelMapper => Processor::ChannelMapper(ChannelMapperProcessor),
         NodeKind::Output { .. } => Processor::Output,
@@ -447,7 +509,7 @@ fn add_samples(source: &[f32], destination: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::{GraphExecutionError, GraphInput, GraphProcessor};
-    use crate::dsp::EqBandParameters;
+    use crate::dsp::{DspError, EqBandParameters};
     use crate::graph::{ChannelLayout as C, Graph, GraphEdge, GraphNode, NodeKind as K};
 
     fn node(id: &str, kind: K) -> GraphNode {
@@ -602,6 +664,79 @@ mod tests {
         processor.set_muted("mute", true).unwrap();
         processor.process(&inputs, "out", 2, &mut output).unwrap();
         assert_eq!(output, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn executes_meter_and_limiter_and_exposes_bounded_block_reading() {
+        let graph = Graph {
+            nodes: vec![
+                node(
+                    "in",
+                    K::Input {
+                        channels: C::Stereo,
+                    },
+                ),
+                node(
+                    "meter",
+                    K::Meter {
+                        channels: C::Stereo,
+                    },
+                ),
+                node(
+                    "limiter",
+                    K::Limiter {
+                        channels: C::Stereo,
+                        ceiling_dbfs: -6.0,
+                        release_ms: 80.0,
+                    },
+                ),
+                node(
+                    "out",
+                    K::Output {
+                        channels: C::Stereo,
+                    },
+                ),
+            ],
+            edges: vec![
+                edge("in", "out", "meter", "in"),
+                edge("meter", "out", "limiter", "in"),
+                edge("limiter", "out", "out", "in"),
+            ],
+        };
+        let mut processor = GraphProcessor::new(&graph, 48_000, 4).unwrap();
+        let input_samples = [1.0, -0.5, 2.0, 0.25];
+        let inputs = [GraphInput {
+            node_id: "in",
+            samples: &input_samples,
+        }];
+        let mut output = [0.0; 4];
+        processor.process(&inputs, "out", 2, &mut output).unwrap();
+        let reading = processor.meter_reading("meter").unwrap();
+        assert_eq!(reading.peak_linear, 2.0);
+        assert!(reading.clipping);
+        assert!(
+            output
+                .iter()
+                .all(|sample| sample.abs() <= 10.0_f32.powf(-6.0 / 20.0) + 0.0001)
+        );
+
+        processor
+            .set_limiter_parameters("limiter", -12.0, 100.0)
+            .unwrap();
+        processor.process(&inputs, "out", 2, &mut output).unwrap();
+        assert!(
+            output
+                .iter()
+                .all(|sample| sample.abs() <= 10.0_f32.powf(-12.0 / 20.0) + 0.0001)
+        );
+        assert!(matches!(
+            processor.meter_reading("limiter"),
+            Err(GraphExecutionError::WrongNodeKind { .. })
+        ));
+        assert!(matches!(
+            processor.set_limiter_parameters("limiter", -25.0, 100.0),
+            Err(GraphExecutionError::Dsp(DspError::LimiterCeilingOutOfRange))
+        ));
     }
 
     #[test]

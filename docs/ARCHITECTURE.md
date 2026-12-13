@@ -111,12 +111,14 @@ Current frontend model (`src/graph.ts`):
 
 Current Rust M2 modules (`src-tauri/src/graph.rs`, `src-tauri/src/dsp.rs`):
 
-- The graph model validates nonempty and unique node IDs, endpoint existence, named ports, occupied inputs, mono/stereo compatibility, explicit Mixer inputs, duplicate edges, and cycles.
-- Compilation validates graph and node parameters, then returns a deterministic source-to-sink topological order.
-- `src-tauri/src/graph_executor.rs` prepares a bounded block executor with preallocated per-node buffers. Each block routes input buffers through Gain, Mute, three-band peaking EQ, Channel Mapper, and Mixer nodes to a selected Output node without heap allocation in the processing loop.
-- Runtime parameter update methods change Gain, Mute, and EQ settings between block calls. EQ uses independent filter state per interleaved channel; updating a band resets that band's state.
+- The graph model validates nonempty and unique node IDs, referenced nodes, named ports, occupied inputs, mono/stereo compatibility, explicit Mixer inputs, duplicate edges, and cycles.
+- Graph compilation validates structure and returns a deterministic source-to-sink topological order. Executor construction validates DSP parameters and prepares processors and block buffers.
+- `src-tauri/src/graph_executor.rs` prepares a bounded block executor with preallocated per-node buffers. Each block routes input buffers through Gain, Mute, three-band peaking EQ, linked-channel sample-peak Limiter, pass-through Meter, Channel Mapper, and Mixer nodes to a selected Output node without heap allocation in the processing loop.
+- Runtime parameter update methods change Gain, Mute, EQ, and Limiter settings between block calls. EQ uses independent filter state per interleaved channel; updating a band resets that band's state.
+- Meter records peak, RMS, dBFS, and clipping for the most recently processed block; callers query the reading from Rust. Frontend telemetry publication is not connected.
+- Limiter applies immediate attenuation above its configured ceiling, then exponential release. It is not an oversampled true-peak limiter.
 - Mixer sums aligned input slices without implicit normalization or clipping. Non-finite input and intermediate samples are replaced with silence.
-- Deterministic tests cover compiler validation, integrated multi-node execution, block errors, runtime parameter changes, EQ response and bounds, Channel Mapper output, and standalone DSP primitives.
+- Deterministic tests cover compiler validation, integrated multi-node execution, block errors, runtime parameter changes, EQ response and bounds, Meter readings, Limiter behavior, Channel Mapper output, and standalone DSP primitives.
 
 This is a Rust block-processing API, not a running WASAPI engine. The caller must provide source blocks and an output buffer. Graph construction and its allocations happen outside processing; the API does not perform Tauri graph transfer, device I/O, graph activation, queueing, or real-time scheduling.
 
@@ -126,7 +128,6 @@ Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 Not implemented yet:
 - Mapping/serialization of frontend graph revisions into the Rust graph model or a Tauri graph command
 - Offline file rendering/export; the block API only writes to a caller-provided buffer
-- Meter and Limiter DSP
 - Production WASAPI format negotiation across engine and virtual driver formats
 - AuRou virtual audio driver, cable-pair management, and signed installer
 - Real-time graph activation, buffer management, and processing
