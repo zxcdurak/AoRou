@@ -1,6 +1,6 @@
 # AuRou — Technical Architecture
 
-Status: Initial architecture
+Status: Evolving architecture; M0 complete, M1 endpoint diagnostics verified, M2 graph compiler and core offline DSP in progress
 Target: Windows 11 x64
 
 ## 1. Technology stack
@@ -15,8 +15,9 @@ Frontend:
 - React Flow (@xyflow/react)
 
 Audio backend:
-- Rust
+- Rust user-mode control plane and real-time engine
 - Windows WASAPI through windows-rs
+- AuRou-owned Windows virtual audio driver; prototype target: WDK C++ with PortCls/WaveRT, subject to a feasibility prototype
 
 Development:
 - Cargo
@@ -42,15 +43,18 @@ Rust Control Plane
 Graph Validator / Compiler
     |
     v
-Real-Time Audio Engine
+Rust Real-Time Audio Engine
     |
     v
-Windows WASAPI Adapter
-    |
-    v
-Physical / Virtual Audio Endpoints
+WASAPI clients -> Windows Audio Engine -> Physical endpoints
+                         |
+                         v
+             AuRou Virtual Audio Driver
+                         |
+                         v
+          Paired Windows render/capture endpoints
 
-Do not send raw PCM through Tauri IPC.
+The AuRou driver is a separate kernel-mode component in the signed product package. The app streams through normal WASAPI endpoints; driver installation and servicing use an explicit, administrator-approved installer flow. Do not send raw PCM through Tauri IPC.
 
 ## 3. Separation of responsibilities
 
@@ -79,12 +83,22 @@ Real-time engine:
 - Produce bounded telemetry
 
 WASAPI adapter:
-- Enumerate endpoints
-- Negotiate formats
-- Capture and render audio
-- Handle loopback
-- Handle device invalidation
-- Manage endpoint-specific clocks
+- Enumerate physical and AuRou-owned endpoints
+- Negotiate endpoint formats against the graph format
+- Capture and render audio, including loopback
+- Handle device invalidation and endpoint-specific clocks
+
+AuRou virtual audio driver:
+- Publish one or more stable, named Windows endpoint pairs: a render/playback side and its paired capture/recording side
+- Move stream data between each pair through bounded, preallocated driver buffers
+- Report supported formats and stream/device state to the Windows audio stack
+- Keep graph routing, DSP, conversion policy, and user-facing control in the Rust user-mode app
+- Perform no filesystem work, logging, blocking waits, or unbounded allocation in real-time stream paths
+
+Driver packaging and servicing:
+- Keep the kernel driver and its signed INF/catalog package separate from the Tauri binary while shipping them together
+- Require an explicit user action and administrator approval for install, repair, update, and removal
+- Never change Windows default devices or lower system security settings automatically
 
 ## 4. Graph model (M2)
 
@@ -93,17 +107,30 @@ Current frontend model (`src/graph.ts`):
 - Node descriptors define typed ports and channel constraints.
 - Editor connection checks cover channel compatibility, occupied inputs, self-connections, and cycles; fan-out is allowed.
 - Mixer inputs are explicit; Channel Mapper represents mono-to-stereo conversion.
-- Gain and EQ parameters are editable in frontend state. These controls do not process audio.
+- Frontend parameter controls remain local editor state and are not submitted to the Rust processors.
+
+Current Rust M2 modules (`src-tauri/src/graph.rs`, `src-tauri/src/dsp.rs`):
+
+- The graph model validates nonempty and unique node IDs, endpoint existence, named ports, occupied inputs, mono/stereo compatibility, explicit Mixer inputs, duplicate edges, and cycles.
+- Compilation validates graph and node parameters, then returns a deterministic source-to-sink topological order.
+- `src-tauri/src/graph_executor.rs` prepares a bounded block executor with preallocated per-node buffers. Each block routes input buffers through Gain, Mute, three-band peaking EQ, Channel Mapper, and Mixer nodes to a selected Output node without heap allocation in the processing loop.
+- Runtime parameter update methods change Gain, Mute, and EQ settings between block calls. EQ uses independent filter state per interleaved channel; updating a band resets that band's state.
+- Mixer sums aligned input slices without implicit normalization or clipping. Non-finite input and intermediate samples are replaced with silence.
+- Deterministic tests cover compiler validation, integrated multi-node execution, block errors, runtime parameter changes, EQ response and bounds, Channel Mapper output, and standalone DSP primitives.
+
+This is a Rust block-processing API, not a running WASAPI engine. The caller must provide source blocks and an output buffer. Graph construction and its allocations happen outside processing; the API does not perform Tauri graph transfer, device I/O, graph activation, queueing, or real-time scheduling.
 
 Example editor graph (demo only):
 Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 
 Not implemented yet:
-- Rust graph model, validator, or processing-order compiler
-- WASAPI format negotiation and device invalidation handling
-- Real-time graph compilation, activation, and buffer management
+- Mapping/serialization of frontend graph revisions into the Rust graph model or a Tauri graph command
+- Offline file rendering/export; the block API only writes to a caller-provided buffer
+- Meter and Limiter DSP
+- Production WASAPI format negotiation across engine and virtual driver formats
+- AuRou virtual audio driver, cable-pair management, and signed installer
+- Real-time graph activation, buffer management, and processing
 - Project file serialization with device references
-- Audio DSP processing and graph execution
 
 Node meter bars remain static presentation placeholders and do not represent measured signal. Default device assignments are placeholders; a selected Windows endpoint displays its discovered name and stable ID.
 
@@ -170,21 +197,33 @@ The Inspector also provides an explicit three-second output test for an assigned
 
 For an assigned render endpoint, the System Audio Inspector provides a separate explicit three-second loopback diagnostic. It initializes shared mode with `AUDCLNT_STREAMFLAGS_LOOPBACK`, drains and releases capture packets, and reports only format and aggregate frame/packet/silence/discontinuity counts. Samples are discarded in Rust; the action does not start automatically. Hardware verification succeeded while audio was playing through the selected output: 48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3,001 ms; zero silent packets and one discontinuity reported.
 
-Initial platform: WASAPI shared mode.
+Initial platform: WASAPI shared mode for physical and AuRou-owned virtual endpoints.
 
-Investigate:
-- Capture endpoints
-- Render endpoints
-- WASAPI loopback capture
-- Format negotiation
-- Packet discontinuities
-- Device removal
-- Independent device clocks
-- Bounded resampling and drift compensation
+AuRou virtual cable contract:
+- Each named cable is a Windows render/playback endpoint paired with a capture/recording endpoint.
+- Audio written to the render side is available from its paired capture side through a bounded driver-managed stream buffer.
+- In a graph, a cable capture endpoint can be a source and another cable's render endpoint can be a destination. Using the same cable pair as both source and destination must be rejected or warned about to prevent feedback.
+- The Rust engine opens all cable streams through WASAPI; driver communication does not use Tauri IPC.
+- The architecture supports multiple isolated named pairs; the first feasibility prototype may begin with one pair.
+
+Driver implementation boundary:
+- Evaluate Microsoft's SysVAD PortCls/WaveRT sample as the starting reference. It demonstrates virtual endpoints, but its simulated capture/loopback tone is not the stream transport AuRou needs.
+- Prototype a real render-to-capture bridge with bounded buffers and verify format negotiation, multiple clients, stream start/stop, and device invalidation before committing to a production driver design.
+- Keep audio graph and DSP processing in the Rust user-mode engine; the driver only publishes endpoints and transports streams.
+- Do not assume physical endpoints, virtual endpoints, or the graph share one format or clock. Define bounded buffering, conversion placement, underflow/overflow behavior, and drift compensation before enabling cross-device graph execution.
+
+Driver release and safety:
+- Ship the driver package with AuRou, but make install, repair, update, and removal explicit user actions that require administrator approval.
+- Development signing and release signing are separate release-engineering tasks. Validate on a dedicated test environment; never change boot security settings or Windows audio defaults automatically.
+
+Microsoft references:
+- [Virtual audio devices](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/virtual-audio-devices)
+- [SysVAD virtual audio device driver sample](https://learn.microsoft.com/en-us/samples/microsoft/windows-driver-samples/sysvad-virtual-audio-device-driver-sample/)
+- [Developing a WaveRT miniport driver](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/developing-a-wavert-miniport-driver)
+- [Windows driver signing tutorial](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/windows-driver-signing-tutorial)
+- [Driver signing for public release](https://learn.microsoft.com/en-us/windows-hardware/drivers/develop/signing-a-driver-for-public-release)
 
 Do not assume all devices can use the internal graph format.
-
-A third-party signed virtual audio cable is sufficient for the MVP.
 
 ## 8. Project files
 
@@ -208,6 +247,7 @@ Do not store raw captured audio in project files.
 
 Suggested structure:
 
+driver/             # Windows WDK virtual audio driver, INF/package, signing metadata
 src/
   features/
     graph/        # Graph model, typed ports, validation, descriptors (src/graph.ts)
@@ -273,7 +313,8 @@ M1: WASAPI proof of concept
 M2: Graph model and offline DSP
 M3: Real-time processing engine
 M4: React Flow editor
-M5: Integrated Windows MVP
+M5: AuRou virtual audio driver and cable pairs
+M6: Integrated Windows MVP
 
 Do not build the complete editor before the critical audio
 feasibility questions are understood.

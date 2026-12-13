@@ -1,9 +1,9 @@
 # AuRou — Product Specification
 
-Status: Initial MVP specification
+Status: Initial MVP specification; AuRou-owned virtual audio driver is part of the MVP target, implementation pending
 Platform: Windows 11 x64
 UI language: English
-Architecture: Windows-first, cross-platform-ready
+Architecture: Windows-first; native virtual cable endpoints are Windows-specific in the MVP
 
 ## 1. Product
 
@@ -32,20 +32,20 @@ System Audio -> Mixer -> Headphones
 
 ## 3. MVP features
 
-Status: M0 completed; M2 graph editing model and validation are present in the frontend. User-triggered microphone capture and output-tone diagnostics are implemented; the audio engine and DSP are not implemented.
+Status: M0 completed; M2 graph editing and frontend validation are present. Rust now compiles and executes bounded graph blocks using preallocated buffers for Gain, Mute, Mixer, EQ, and Channel Mapper nodes, with offline tests. UI graph transfer, WASAPI graph I/O, and the real-time engine are not implemented.
 
 FR-01: Enumerate available Windows audio input devices. [Implemented and verified on Windows hardware]
 FR-02: Enumerate available Windows audio output devices. [Implemented and verified on Windows hardware]
 FR-03: Capture audio from selected microphone endpoints. [Three-second diagnostic probe implemented and hardware-verified. The initial result was 48 kHz, stereo, 32-bit IEEE float; 143,520 frames, 299 packets, zero silent packets, one discontinuity in 3,000 ms. A follow-up input probe reported the same format, 143,503 frames across 299 packets in 3,004 ms, zero silent packets, and one discontinuity. The probes report format and packet counts only; graph processing is not implemented.]
 FR-04: Capture system playback audio using supported WASAPI loopback endpoints. [An explicit three-second packet-summary diagnostic is implemented and verified on Windows hardware while audio was playing through the selected output: 48 kHz, stereo, 32-bit IEEE float; 143,520 frames across 299 packets in 3,001 ms; zero silent packets and one discontinuity. Sample contents are discarded and not sent through IPC.]
 FR-05: Render processed audio to selected output endpoints. [A three-second output-only test tone probe is implemented and hardware-verified at 48 kHz, stereo, 32-bit IEEE float (144,000 frames submitted in 2,988 ms). Three follow-up output probe runs reported the same format and 144,000 frames submitted in 2,975–2,991 ms. Rendering processed graph audio remains unimplemented.]
-FR-06: Support output to third-party virtual audio cable devices already installed in Windows. [Planned]
+FR-06: Provide AuRou-owned virtual audio cable pairs that appear as Windows playback and recording endpoints, with no third-party cable dependency. [Planned; driver and engine not implemented]
 FR-07: Build and edit audio graphs with nodes and connections. [Completed]
 FR-08: Support one-to-many routing (fan-out). [Completed]
 FR-09: Combine multiple sources through an explicit Mixer node. [Completed]
 FR-10: Validate graph structure and port compatibility. [Completed]
 FR-11: Reject unsupported cycles and invalid connections. [Completed]
-FR-12: Provide essential DSP processing nodes. [Editor controls only; DSP pending]
+FR-12: Provide essential DSP processing nodes. [Rust block execution connects Gain, Mute, Mixer, three-band peaking EQ, and mono-to-stereo Channel Mapper nodes with deterministic tests; transfer from frontend graph state and WASAPI graph I/O remain pending]
 FR-13: Display aggregated signal activity and audio meters. [Pending backend]
 FR-14: Support start, stop, and global output mute. [Pending backend]
 FR-15: Show unavailable devices without deleting graph nodes. [Implemented in the editor: unavailable and missing assignments remain visible; project persistence is pending]
@@ -55,10 +55,10 @@ FR-18: Display operational errors and diagnostics. [Pending backend]
 FR-19: Support keyboard shortcuts and accessible controls. [Implemented in the frontend: undo/redo, Ctrl+A, Ctrl+D, Delete/Backspace, and Escape; accessible labeling is present on editor controls]
 FR-20: Separate editable graph state from the active engine graph. [Pending engine integration]
 
-Frontend graph model: typed port descriptors and connection checks for channel compatibility, occupied inputs, and cycles. This is editor-side validation only; no Rust graph validator/compiler or audio runtime is present. Example editor graph:
+Frontend graph model: typed port descriptors and connection checks for channel compatibility, occupied inputs, and cycles. Rust validates and compiles a typed graph into deterministic order, then executes bounded blocks through preallocated node buffers. Frontend graphs are not yet serialized or submitted to Rust, and the block executor is not connected to WASAPI or real-time activation. Example editor graph:
 Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 
-Signal bars in node cards are static demo decoration, not measured audio activity. The Tauri desktop app discovers Windows endpoint names and IDs. The Inspector filters devices by direction, supports search by name or endpoint ID, separates available from unavailable endpoints, and distinguishes repeated names with ID suffixes. On the verified Windows machine, enumeration returned 56 endpoints; three required fallback names because Windows did not provide a readable friendly name. Graph assignments remain in memory and do not open devices or start capture/render. Gain/EQ controls edit frontend state only.
+Signal bars in node cards are static demo decoration, not measured audio activity. The Tauri desktop app discovers Windows endpoint names and IDs. The Inspector filters devices by direction, supports search by name or endpoint ID, separates available from unavailable endpoints, and distinguishes repeated names with ID suffixes. On the verified Windows machine, enumeration returned 56 endpoints; three required fallback names because Windows did not provide a readable friendly name. Graph assignments remain in memory and do not open devices or start capture/render. Gain/EQ controls edit frontend state only; no Tauri graph command transfers those values into the Rust block executor.
 
 ## 4. MVP node types
 
@@ -84,7 +84,7 @@ Monitoring:
 Outputs:
 - Audio Output
 
-Physical and third-party virtual devices use the Audio Output node.
+Physical outputs and AuRou-owned virtual cable render endpoints use the Audio Output node. AuRou-owned virtual cable capture endpoints are valid audio sources. Third-party virtual devices may still be selected as ordinary Windows endpoints, but they are not required for AuRou cables.
 
 ## 5. Audio model
 
@@ -103,6 +103,10 @@ capabilities or fixed performance promises.
 
 Actual WASAPI endpoint formats must be negotiated. Keep each endpoint's shared-mode mix format separate from the preferred 48 kHz f32 graph format. Current diagnostics use `GetMixFormat` and preserve container depth, valid precision, and optional channel-mask metadata; they do not implement conversion, channel mapping, or resampling.
 
+AuRou's MVP includes its own virtual audio driver and one or more named cable pairs. Each pair exposes a Windows playback/render endpoint for applications to send audio into the cable and a paired recording/capture endpoint for applications to receive that stream. The driver provides endpoint and bounded stream transport; the Rust user-mode engine owns graph routing, DSP, format conversion, and control. AuRou connects to these endpoints through WASAPI just as it does to physical endpoints. Graph source and output assignments may use different cable pairs; routing a pair back into itself must be detected or clearly warned about to prevent feedback.
+
+The driver package is part of AuRou's distribution but is installed, repaired, updated, or removed only after an explicit user action and Windows administrator approval. It must not change Windows default devices. Driver development and release signing are separate from the Tauri app build; the SysVAD sample is a reference for feasibility, not a production-ready driver.
+
 ## 6. User safety
 
 - Do not automatically start microphone capture.
@@ -112,14 +116,13 @@ Actual WASAPI endpoint formats must be negotiated. Keep each endpoint's shared-m
 - Never silently replace a disconnected device.
 - Warn about potentially dangerous audio feedback routes.
 - Do not send audio to remote services.
-- Do not install drivers without explicit approval.
+- Driver installation, repair, update, and removal require an explicit user action and Windows administrator approval; never install or change Windows audio defaults automatically.
+- Never disable Windows security protections to install or run the AuRou driver.
 
 ## 7. MVP exclusions
 
 Not part of initial MVP:
 
-- Custom Windows virtual audio driver
-- Creation of new OS-level virtual microphones
 - Arbitrary per-process audio capture
 - User-programmable DSP execution
 - Third-party plugin hosting
@@ -137,7 +140,6 @@ Not part of initial MVP:
 - Spectrum analyzer
 - Per-application audio routing
 - Sandboxed programmable DSP
-- Custom signed virtual audio driver
 - Linux PipeWire adapter
 - macOS CoreAudio adapter
 - Video routing graph

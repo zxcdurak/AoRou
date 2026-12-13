@@ -1,0 +1,508 @@
+use std::error::Error;
+use std::fmt::{Display, Formatter};
+
+const MIN_GAIN_DB: f32 = -120.0;
+const MAX_GAIN_DB: f32 = 24.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DspError {
+    InvalidGain,
+    GainOutOfRange,
+    EmptyMixer,
+    BufferLengthMismatch,
+    InvalidSampleRate,
+    InvalidChannelCount,
+    FrequencyOutOfRange,
+    InvalidQ,
+    EqGainOutOfRange,
+    InvalidBandIndex,
+}
+
+impl Display for DspError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidGain => formatter.write_str("Gain must be a finite dB value"),
+            Self::GainOutOfRange => write!(
+                formatter,
+                "Gain must be between {MIN_GAIN_DB} and {MAX_GAIN_DB} dB"
+            ),
+            Self::EmptyMixer => formatter.write_str("Mixer requires at least one input"),
+            Self::BufferLengthMismatch => {
+                formatter.write_str("Audio input and output buffers have incompatible lengths")
+            }
+            Self::InvalidSampleRate => {
+                formatter.write_str("Sample rate must be finite and positive")
+            }
+            Self::InvalidChannelCount => {
+                formatter.write_str("DSP channel count must be mono or stereo")
+            }
+            Self::FrequencyOutOfRange => {
+                formatter.write_str("EQ frequency must be above 0 Hz and below Nyquist")
+            }
+            Self::InvalidQ => {
+                formatter.write_str("EQ Q factor must be finite and between 0.1 and 18")
+            }
+            Self::EqGainOutOfRange => formatter.write_str("EQ gain must be between -24 and +24 dB"),
+            Self::InvalidBandIndex => {
+                formatter.write_str("EQ band index must be in the range 0..3")
+            }
+        }
+    }
+}
+
+impl Error for DspError {}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GainProcessor {
+    linear_gain: f32,
+}
+
+impl GainProcessor {
+    pub fn from_db(gain_db: f32) -> Result<Self, DspError> {
+        if !gain_db.is_finite() {
+            return Err(DspError::InvalidGain);
+        }
+        if !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(&gain_db) {
+            return Err(DspError::GainOutOfRange);
+        }
+        Ok(Self {
+            linear_gain: 10.0_f32.powf(gain_db / 20.0),
+        })
+    }
+
+    /// Processes a preallocated interleaved buffer in place.
+    pub fn process(&self, samples: &mut [f32]) {
+        for sample in samples {
+            let gained = if sample.is_finite() {
+                *sample * self.linear_gain
+            } else {
+                0.0
+            };
+            *sample = if gained.is_finite() { gained } else { 0.0 };
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MuteProcessor {
+    muted: bool,
+}
+
+impl MuteProcessor {
+    pub fn new(muted: bool) -> Self {
+        Self { muted }
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+    }
+
+    /// Silences a preallocated interleaved buffer when muted.
+    pub fn process(&self, samples: &mut [f32]) {
+        if self.muted {
+            samples.fill(0.0);
+        } else {
+            for sample in samples {
+                if !sample.is_finite() {
+                    *sample = 0.0;
+                }
+            }
+        }
+    }
+}
+
+/// Adds corresponding samples from all mixer inputs into a preallocated output.
+/// The mixer intentionally does not normalize or clip the sum; downstream output
+/// policy can preserve headroom or apply an explicit limiter.
+pub fn mix(inputs: &[&[f32]], output: &mut [f32]) -> Result<(), DspError> {
+    let Some(first) = inputs.first() else {
+        return Err(DspError::EmptyMixer);
+    };
+    if first.len() != output.len() || inputs.iter().any(|input| input.len() != output.len()) {
+        return Err(DspError::BufferLengthMismatch);
+    }
+
+    output.fill(0.0);
+    for input in inputs {
+        for (mixed, sample) in output.iter_mut().zip(input.iter().copied()) {
+            if sample.is_finite() {
+                *mixed += sample;
+                if !mixed.is_finite() {
+                    *mixed = 0.0;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+const EQ_BAND_COUNT: usize = 3;
+const MIN_EQ_GAIN_DB: f32 = -24.0;
+const MAX_EQ_GAIN_DB: f32 = 24.0;
+const MIN_EQ_Q: f32 = 0.1;
+const MAX_EQ_Q: f32 = 18.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EqBandParameters {
+    pub frequency_hz: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct FilterState {
+    z1: f32,
+    z2: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BiquadCoefficients {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+}
+
+impl BiquadCoefficients {
+    fn peaking(sample_rate_hz: f32, parameters: EqBandParameters) -> Result<Self, DspError> {
+        if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
+            return Err(DspError::InvalidSampleRate);
+        }
+        if !parameters.frequency_hz.is_finite()
+            || parameters.frequency_hz <= 0.0
+            || parameters.frequency_hz >= sample_rate_hz * 0.5
+        {
+            return Err(DspError::FrequencyOutOfRange);
+        }
+        if !parameters.gain_db.is_finite()
+            || !(MIN_EQ_GAIN_DB..=MAX_EQ_GAIN_DB).contains(&parameters.gain_db)
+        {
+            return Err(DspError::EqGainOutOfRange);
+        }
+        if !parameters.q.is_finite() || !(MIN_EQ_Q..=MAX_EQ_Q).contains(&parameters.q) {
+            return Err(DspError::InvalidQ);
+        }
+
+        let amplitude = 10.0_f64.powf(f64::from(parameters.gain_db) / 40.0);
+        let omega =
+            std::f64::consts::TAU * f64::from(parameters.frequency_hz) / f64::from(sample_rate_hz);
+        let alpha = omega.sin() / (2.0 * f64::from(parameters.q));
+        let cosine = omega.cos();
+        let a0 = 1.0 + alpha / amplitude;
+
+        Ok(Self {
+            b0: ((1.0 + alpha * amplitude) / a0) as f32,
+            b1: ((-2.0 * cosine) / a0) as f32,
+            b2: ((1.0 - alpha * amplitude) / a0) as f32,
+            a1: ((-2.0 * cosine) / a0) as f32,
+            a2: ((1.0 - alpha / amplitude) / a0) as f32,
+        })
+    }
+
+    fn process(self, input: f32, state: &mut FilterState) -> f32 {
+        let output = self.b0 * input + state.z1;
+        let z1 = self.b1 * input - self.a1 * output + state.z2;
+        let z2 = self.b2 * input - self.a2 * output;
+        if output.is_finite() && z1.is_finite() && z2.is_finite() {
+            state.z1 = z1;
+            state.z2 = z2;
+            output
+        } else {
+            *state = FilterState::default();
+            0.0
+        }
+    }
+}
+
+/// Three-band peaking EQ with independent filter state per interleaved channel.
+/// Coefficients and state are prepared outside processing; `process` allocates nothing.
+#[derive(Debug, Clone)]
+pub struct ParametricEqProcessor {
+    channels: usize,
+    coefficients: [BiquadCoefficients; EQ_BAND_COUNT],
+    states: [[FilterState; EQ_BAND_COUNT]; 2],
+}
+
+impl ParametricEqProcessor {
+    pub fn new(
+        sample_rate_hz: f32,
+        channels: usize,
+        bands: [EqBandParameters; EQ_BAND_COUNT],
+    ) -> Result<Self, DspError> {
+        if channels != 1 && channels != 2 {
+            return Err(DspError::InvalidChannelCount);
+        }
+        let coefficients = [
+            BiquadCoefficients::peaking(sample_rate_hz, bands[0])?,
+            BiquadCoefficients::peaking(sample_rate_hz, bands[1])?,
+            BiquadCoefficients::peaking(sample_rate_hz, bands[2])?,
+        ];
+        Ok(Self {
+            channels,
+            coefficients,
+            states: [[FilterState::default(); EQ_BAND_COUNT]; 2],
+        })
+    }
+
+    /// Replaces one band's coefficients and clears that band's channel history.
+    pub fn set_band(
+        &mut self,
+        index: usize,
+        sample_rate_hz: f32,
+        parameters: EqBandParameters,
+    ) -> Result<(), DspError> {
+        if index >= EQ_BAND_COUNT {
+            return Err(DspError::InvalidBandIndex);
+        }
+        let coefficients = BiquadCoefficients::peaking(sample_rate_hz, parameters)?;
+        self.coefficients[index] = coefficients;
+        for channel_states in &mut self.states[..self.channels] {
+            channel_states[index] = FilterState::default();
+        }
+        Ok(())
+    }
+
+    /// Processes interleaved mono or stereo samples in place.
+    pub fn process(&mut self, samples: &mut [f32]) -> Result<(), DspError> {
+        if !samples.len().is_multiple_of(self.channels) {
+            return Err(DspError::BufferLengthMismatch);
+        }
+        for (index, sample) in samples.iter_mut().enumerate() {
+            let channel = index % self.channels;
+            let mut output = if sample.is_finite() { *sample } else { 0.0 };
+            for band in 0..EQ_BAND_COUNT {
+                output = self.coefficients[band].process(output, &mut self.states[channel][band]);
+            }
+            *sample = output;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChannelMapperProcessor;
+
+impl ChannelMapperProcessor {
+    /// Duplicates mono frames into left/right interleaved stereo without allocation.
+    pub fn mono_to_stereo(&self, input: &[f32], output: &mut [f32]) -> Result<(), DspError> {
+        if input.len().checked_mul(2) != Some(output.len()) {
+            return Err(DspError::BufferLengthMismatch);
+        }
+        for (frame, sample) in input.iter().copied().enumerate() {
+            let value = if sample.is_finite() { sample } else { 0.0 };
+            output[frame * 2] = value;
+            output[frame * 2 + 1] = value;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ChannelMapperProcessor, DspError, EqBandParameters, GainProcessor, MuteProcessor,
+        ParametricEqProcessor, mix,
+    };
+
+    fn flat_eq_bands() -> [EqBandParameters; 3] {
+        [
+            EqBandParameters {
+                frequency_hz: 120.0,
+                gain_db: 0.0,
+                q: 0.8,
+            },
+            EqBandParameters {
+                frequency_hz: 1_000.0,
+                gain_db: 0.0,
+                q: 1.0,
+            },
+            EqBandParameters {
+                frequency_hz: 8_000.0,
+                gain_db: 0.0,
+                q: 0.8,
+            },
+        ]
+    }
+
+    #[test]
+    fn gain_supports_unity_and_decibel_conversion() {
+        let unity = GainProcessor::from_db(0.0).unwrap();
+        let mut samples = [-1.0, -0.25, 0.0, 0.5, 1.0];
+        unity.process(&mut samples);
+        assert_eq!(samples, [-1.0, -0.25, 0.0, 0.5, 1.0]);
+
+        let doubled = GainProcessor::from_db(6.0206).unwrap();
+        let mut sample = [0.25];
+        doubled.process(&mut sample);
+        assert!((sample[0] - 0.5).abs() < 0.0001);
+    }
+
+    #[test]
+    fn gain_rejects_non_finite_and_out_of_range_parameters() {
+        assert_eq!(GainProcessor::from_db(f32::NAN), Err(DspError::InvalidGain));
+        assert_eq!(
+            GainProcessor::from_db(f32::INFINITY),
+            Err(DspError::InvalidGain)
+        );
+        assert_eq!(GainProcessor::from_db(24.1), Err(DspError::GainOutOfRange));
+        assert_eq!(
+            GainProcessor::from_db(-120.1),
+            Err(DspError::GainOutOfRange)
+        );
+    }
+
+    #[test]
+    fn processors_clear_non_finite_samples() {
+        let hot_gain = GainProcessor::from_db(24.0).unwrap();
+        let mut gained = [0.5, f32::NAN, f32::INFINITY, f32::MAX];
+        hot_gain.process(&mut gained);
+        assert_eq!(gained[1..], [0.0, 0.0, 0.0]);
+        assert!((gained[0] - 0.5 * 10.0_f32.powf(24.0 / 20.0)).abs() < 0.0001);
+
+        let mut mute = MuteProcessor::new(false);
+        let mut unmuted = [f32::NEG_INFINITY, 0.75];
+        mute.process(&mut unmuted);
+        assert_eq!(unmuted, [0.0, 0.75]);
+        mute.set_muted(true);
+        mute.process(&mut unmuted);
+        assert_eq!(unmuted, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn mixer_sums_without_implicit_normalization() {
+        let left = [0.4, -0.25, 0.9];
+        let right = [0.3, 0.5, 0.9];
+        let mut output = [0.0; 3];
+        mix(&[&left, &right], &mut output).unwrap();
+        assert!((output[0] - 0.7).abs() < f32::EPSILON);
+        assert_eq!(&output[1..], &[0.25, 1.8]);
+    }
+
+    #[test]
+    fn mixer_rejects_empty_or_mismatched_buffers() {
+        let mut output = [0.0; 2];
+        assert_eq!(mix(&[], &mut output), Err(DspError::EmptyMixer));
+        assert_eq!(
+            mix(&[&[0.1]], &mut output),
+            Err(DspError::BufferLengthMismatch)
+        );
+    }
+
+    #[test]
+    fn mixer_treats_non_finite_input_as_silence() {
+        let input = [0.25, f32::NAN, 0.5];
+        let mut output = [0.0; 3];
+        mix(&[&input], &mut output).unwrap();
+        assert_eq!(output, [0.25, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn channel_mapper_duplicates_mono_samples_into_stereo_frames() {
+        let input = [0.25, -0.5, f32::NAN];
+        let mut output = [9.0; 6];
+        ChannelMapperProcessor
+            .mono_to_stereo(&input, &mut output)
+            .unwrap();
+        assert_eq!(output, [0.25, 0.25, -0.5, -0.5, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn channel_mapper_rejects_output_with_wrong_frame_count() {
+        let mut output = [0.0; 3];
+        assert_eq!(
+            ChannelMapperProcessor.mono_to_stereo(&[0.1, 0.2], &mut output),
+            Err(DspError::BufferLengthMismatch)
+        );
+    }
+
+    #[test]
+    fn parametric_eq_boosts_and_cuts_its_center_frequency() {
+        let sample_rate = 48_000.0;
+        let mut flat = ParametricEqProcessor::new(sample_rate, 1, flat_eq_bands()).unwrap();
+        let mut bands = flat_eq_bands();
+        bands[1].gain_db = 6.0;
+        let mut boost = ParametricEqProcessor::new(sample_rate, 1, bands).unwrap();
+        bands[1].gain_db = -6.0;
+        let mut cut = ParametricEqProcessor::new(sample_rate, 1, bands).unwrap();
+
+        let input = (0..24_000)
+            .map(|index| (std::f32::consts::TAU * 1_000.0 * index as f32 / sample_rate).sin())
+            .collect::<Vec<_>>();
+        let mut flat_output = input.clone();
+        let mut boost_output = input.clone();
+        let mut cut_output = input;
+        flat.process(&mut flat_output).unwrap();
+        boost.process(&mut boost_output).unwrap();
+        cut.process(&mut cut_output).unwrap();
+
+        let rms = |samples: &[f32]| {
+            (samples[12_000..]
+                .iter()
+                .map(|sample| sample * sample)
+                .sum::<f32>()
+                / (samples.len() - 12_000) as f32)
+                .sqrt()
+        };
+        let reference = rms(&flat_output);
+        assert!((rms(&boost_output) / reference - 10.0_f32.powf(6.0 / 20.0)).abs() < 0.03);
+        assert!((rms(&cut_output) / reference - 10.0_f32.powf(-6.0 / 20.0)).abs() < 0.03);
+    }
+
+    #[test]
+    fn parametric_eq_updates_band_coefficients_and_keeps_stereo_channels_independent() {
+        let mut eq = ParametricEqProcessor::new(48_000.0, 2, flat_eq_bands()).unwrap();
+        let mut boosted = flat_eq_bands()[1];
+        boosted.gain_db = 6.0;
+        eq.set_band(1, 48_000.0, boosted).unwrap();
+
+        let mut samples = vec![0.0; 512];
+        for frame in 0..samples.len() / 2 {
+            samples[frame * 2] = (std::f32::consts::TAU * 1_000.0 * frame as f32 / 48_000.0).sin();
+        }
+        eq.process(&mut samples).unwrap();
+        assert!(samples.iter().all(|sample| sample.is_finite()));
+        assert!(
+            samples
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .all(|sample| *sample == 0.0)
+        );
+        assert_eq!(
+            eq.set_band(3, 48_000.0, boosted),
+            Err(DspError::InvalidBandIndex)
+        );
+        assert_eq!(eq.process(&mut [0.1]), Err(DspError::BufferLengthMismatch));
+    }
+
+    #[test]
+    fn parametric_eq_rejects_invalid_rate_frequency_gain_and_q() {
+        assert_eq!(
+            ParametricEqProcessor::new(0.0, 1, flat_eq_bands()).unwrap_err(),
+            DspError::InvalidSampleRate
+        );
+        assert_eq!(
+            ParametricEqProcessor::new(48_000.0, 3, flat_eq_bands()).unwrap_err(),
+            DspError::InvalidChannelCount
+        );
+        let mut invalid = flat_eq_bands();
+        invalid[0].frequency_hz = 24_000.0;
+        assert_eq!(
+            ParametricEqProcessor::new(48_000.0, 1, invalid).unwrap_err(),
+            DspError::FrequencyOutOfRange
+        );
+        let mut invalid = flat_eq_bands();
+        invalid[0].gain_db = 25.0;
+        assert_eq!(
+            ParametricEqProcessor::new(48_000.0, 1, invalid).unwrap_err(),
+            DspError::EqGainOutOfRange
+        );
+        let mut invalid = flat_eq_bands();
+        invalid[0].q = f32::NAN;
+        assert_eq!(
+            ParametricEqProcessor::new(48_000.0, 1, invalid).unwrap_err(),
+            DspError::InvalidQ
+        );
+    }
+}

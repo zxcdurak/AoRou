@@ -41,7 +41,7 @@ basic checks run successfully.
   - [x] Verify in-session output assignment survives unplug/reconnect: CMF Buds Pro 2 kept the same endpoint ID suffix while status changed Available → Not present → Available; output test played after reconnect
 - [ ] Test independent endpoint clocks
 - [ ] Investigate bounded resampling
-- [ ] Verify routing through an installed virtual cable
+- [x] Define AuRou-owned virtual cable pairs as the MVP target; no third-party cable dependency
 
 Exit criterion:
 Basic audio routing is demonstrated on real Windows hardware.
@@ -53,12 +53,16 @@ Do not develop a custom driver in M1.
 - [x] Define typed ports and node descriptors
 - [x] Implement graph validation
 - [x] Detect forbidden cycles
-- [ ] Compile topological processing order
-- [ ] Implement Gain, Mute and Mixer audio processing
+- [x] Compile deterministic topological processing order with Rust structural and port validation
+- [x] Implement Gain, Mute, Mixer, EQ and Channel Mapper DSP over caller-provided buffers
+- [x] Execute compiled graph blocks with preallocated per-node buffers and caller-provided source/output blocks
+  - Graph construction and buffer allocation stay outside processing; WASAPI and real-time activation remain M3/M6 work
+  - Mixer sums without implicit normalization or clipping
 - [x] Model Channel Mapper in the editor graph
-- [ ] Implement Channel Mapper audio processing
-- [ ] Implement EQ, Meter and Limiter audio processing
-- [ ] Build deterministic offline DSP tests
+- [x] Implement Channel Mapper mono-to-stereo audio processing
+- [x] Implement three-band peaking EQ audio processing
+- [ ] Implement Meter and Limiter audio processing
+- [x] Build deterministic graph validation and offline DSP unit tests
 - [ ] Define versioned project schema
 
 ## M3 — Real-Time Engine
@@ -86,11 +90,22 @@ Do not develop a custom driver in M1.
 - [ ] Add project save/load actions
 - [ ] Add operational diagnostics panel
 
-## M5 — Integrated MVP
+## M5 — AuRou Virtual Audio Driver
+
+- [x] Define paired Windows render/capture endpoints as AuRou's virtual cable contract
+- [ ] Prototype a PortCls/WaveRT driver based on the SysVAD reference; validate the framework before production commitment
+- [ ] Implement bounded render-to-capture stream transport for at least one named cable pair
+- [ ] Define stable pair identity, supported formats, stream state, and multi-client behavior
+- [ ] Package the driver with signed installation metadata and explicit administrator-approved install/update/remove actions
+- [ ] Verify playback-to-capture with ordinary Windows applications
+- [ ] Verify the AuRou engine can use cable capture endpoints as graph sources and cable render endpoints as graph destinations
+- [ ] Test endpoint format negotiation, disconnection, underflow, overflow, and isolated multiple pairs
+
+## M6 — Integrated MVP
 
 - [ ] Integrate UI and Rust control plane
 - [ ] Test physical device routing
-- [ ] Test virtual cable routing
+- [ ] Test routing through AuRou-owned virtual cable pairs
 - [ ] Test microphone disconnect/reconnect
 - [ ] Test graph editing while running
 - [ ] Test start, stop and mute
@@ -104,7 +119,6 @@ Do not develop a custom driver in M1.
 - Presets and profiles
 - Programmable DSP
 - Per-application capture
-- Custom signed virtual driver
 - PipeWire/CoreAudio support
 - Video processing
 

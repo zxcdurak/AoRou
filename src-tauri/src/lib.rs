@@ -3,6 +3,9 @@ use serde::Serialize;
 mod audio_capture;
 mod audio_format;
 mod audio_output;
+pub mod dsp;
+pub mod graph;
+pub mod graph_executor;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
