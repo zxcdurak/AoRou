@@ -23,9 +23,9 @@ function Workspace() {
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('Example graph · Local UI state');
   const [libraryOpen, setLibraryOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(true);
   const [libraryWidth, setLibraryWidth] = useState(220);
-  const [inspectorWidth, setInspectorWidth] = useState(270);
+  const settingsCloseRef = useRef<HTMLButtonElement>(null);
   const [zoom, setZoom] = useState(1);
   const [previewMotion, setPreviewMotion] = useState(true);
   const [menu, setMenu] = useState<{ x: number; y: number; flow: { x: number; y: number }; nodeId: string | null; edgeId: string | null } | null>(null);
@@ -39,8 +39,8 @@ function Workspace() {
     const nodes = graphRef.current.nodes;
     const left = Math.min(...nodes.map((node) => node.position.x));
     const top = Math.min(...nodes.map((node) => node.position.y));
-    const right = Math.max(...nodes.map((node) => node.position.x + 188));
-    const bottom = Math.max(...nodes.map((node) => node.position.y + 120));
+    const right = Math.max(...nodes.map((node) => node.position.x + 204));
+    const bottom = Math.max(...nodes.map((node) => node.position.y + 118));
     const scale = Math.min(1, (bounds.width - 112) / (right - left), (bounds.height - 112) / (bottom - top));
     const zoom = Math.max(0.35, scale);
     void setViewport({ x: (bounds.width - (right - left) * zoom) / 2 - left * zoom, y: (bounds.height - (bottom - top) * zoom) / 2 - top * zoom, zoom }, { duration: 180 });
@@ -55,7 +55,7 @@ function Workspace() {
     const node = makeNode(kind, number, position ?? { x: fallback.x + (number % 3) * 28, y: fallback.y + (number % 3) * 32 });
     node.selected = true;
     commit({ ...graphRef.current, nodes: [...graphRef.current.nodes.map((item) => ({ ...item, selected: false })), node] });
-    setSelectedId(node.id); setNotice(`${node.data.label} added to graph`); setMenu(null);
+    setSelectedId(node.id); setSettingsOpen(true); setNotice(`${node.data.label} added to graph`); setMenu(null);
   }, [commit, screenToFlowPosition]);
   const selectAll = useCallback(() => {
     const next = { nodes: graphRef.current.nodes.map((node) => ({ ...node, selected: true })), edges: graphRef.current.edges.map((edge) => ({ ...edge, selected: true })) };
@@ -63,7 +63,7 @@ function Workspace() {
   }, []);
   const clearSelection = useCallback(() => {
     const next = { nodes: graphRef.current.nodes.map((node) => ({ ...node, selected: false })), edges: graphRef.current.edges.map((edge) => ({ ...edge, selected: false })) };
-    graphRef.current = next; setGraph(next); setSelectedId(null); setMenu(null);
+    graphRef.current = next; setGraph(next); setSelectedId(null); setSettingsOpen(false); setMenu(null);
   }, []);
   const deleteSelected = useCallback(() => {
     const current = graphRef.current;
@@ -77,7 +77,7 @@ function Workspace() {
       const latest = graphRef.current;
       commit({ nodes: latest.nodes.filter((node) => !selectedIds.has(node.id)), edges: latest.edges.filter((edge) => !removedEdges.some((removed) => removed.id === edge.id)) });
     }, 260);
-    setSelectedId(null); setMenu(null); setNotice(`${removedNodes.length} node${removedNodes.length === 1 ? '' : 's'} and ${removedEdges.length} connection${removedEdges.length === 1 ? '' : 's'} removed`);
+    setSelectedId(null); setSettingsOpen(false); setMenu(null); setNotice(`${removedNodes.length} node${removedNodes.length === 1 ? '' : 's'} and ${removedEdges.length} connection${removedEdges.length === 1 ? '' : 's'} removed`);
   }, [commit, selectedId]);
   const duplicateSelected = useCallback(() => {
     const current = graphRef.current;
@@ -122,6 +122,13 @@ function Workspace() {
     commit({ ...graphRef.current, nodes: graphRef.current.nodes.map((node) => node.id === id ? { ...node, data: { ...node.data, ...patch } } : node) });
     setNotice('Configuration changed · Editor only');
   }, [commit]);
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    window.requestAnimationFrame(() => {
+      if (!selectedId) return;
+      document.querySelector<HTMLElement>(`.react-flow__node[data-id="${selectedId}"]`)?.focus();
+    });
+  }, [selectedId]);
   const onNodesChange = useCallback((changes: NodeChangeset<GraphNode>) => {
     if (changes.getByType('remove').length > 0) return;
     const nextNodes = changes.applyTo(graphRef.current.nodes);
@@ -144,6 +151,8 @@ function Workspace() {
   const isValidConnection = useCallback((connection: Connection | Graph['edges'][number]) => !connectionError(graphRef.current, connection.source, connection.target, connection.sourceHandle ?? null, connection.targetHandle ?? null), []);
   const onDrop = useCallback((event: React.DragEvent) => { event.preventDefault(); const kind = event.dataTransfer.getData('application/aurou-node') as Kind; if (!descriptors.some((item) => item.kind === kind)) return; addNode(kind, screenToFlowPosition({ x: event.clientX, y: event.clientY })); }, [addNode, screenToFlowPosition]);
   const onKeyDown = useCallback((event: KeyboardEvent) => {
+    if (event.key === 'Escape' && settingsOpen) { event.preventDefault(); closeSettings(); return; }
+    if (settingsOpen) return;
     if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable="true"]')) return;
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
@@ -152,7 +161,7 @@ function Workspace() {
     else if (modifier && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelected(); }
     else if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelected(); }
     else if (event.key === 'Escape') { event.preventDefault(); clearSelection(); }
-  }, [undo, redo, selectAll, duplicateSelected, deleteSelected, clearSelection]);
+  }, [undo, redo, selectAll, duplicateSelected, deleteSelected, clearSelection, settingsOpen, closeSettings]);
   useEffect(() => { window.addEventListener('keydown', onKeyDown); return () => window.removeEventListener('keydown', onKeyDown); }, [onKeyDown]);
   useEffect(() => {
     const area = canvasRef.current;
@@ -161,37 +170,46 @@ function Workspace() {
     observer.observe(area);
     return () => observer.disconnect();
   }, [centerGraph]);
-  const resize = (side: 'left' | 'right', event: React.PointerEvent) => {
+  const resizeLibrary = (event: React.PointerEvent) => {
     event.preventDefault();
     const startX = event.clientX;
-    const original = side === 'left' ? libraryWidth : inspectorWidth;
-    const onMove = (move: PointerEvent) => {
-      const width = Math.max(220, Math.min(480, original + (move.clientX - startX) * (side === 'left' ? 1 : -1)));
-      if (side === 'left') setLibraryWidth(width); else setInspectorWidth(width);
-    };
+    const original = libraryWidth;
+    const onMove = (move: PointerEvent) => setLibraryWidth(Math.max(220, Math.min(480, original + move.clientX - startX)));
     const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
     window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
   };
   const selectedNode = graph.nodes.find((node) => node.id === selectedId);
-  return <div className="app-shell" style={{ '--library-width': libraryOpen ? `${libraryWidth}px` : '0px', '--inspector-width': inspectorOpen ? `${inspectorWidth}px` : '0px' } as React.CSSProperties}>
-    <header className="topbar">
+  useEffect(() => { if (settingsOpen) settingsCloseRef.current?.focus(); }, [settingsOpen]);
+  return <div className="app-shell" style={{ '--library-width': libraryOpen ? `${libraryWidth}px` : '0px' } as React.CSSProperties}>
+    <header className="topbar" inert={settingsOpen}>
       <div className="toolbar-group brand-group"><div className="brand-title">AuRou</div><span className="toolbar-divider" /><span className="project-name">Untitled Route <span className="subtle">· Editor preview</span></span></div>
       <div className="toolbar-group transport-group"><button className="icon-button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!past.current.length} onClick={undo}>↶</button><button className="icon-button" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!future.current.length} onClick={redo}>↷</button><span className="toolbar-divider" /><span className="engine-pill"><span className="engine-dot" />Audio engine not connected</span></div>
-      <div className="toolbar-group right-group"><button className="text-button panel-toggle" onClick={() => setLibraryOpen(!libraryOpen)} aria-label={libraryOpen ? 'Hide node library' : 'Show node library'}>{libraryOpen ? 'Hide library' : 'Show library'}</button><button className="text-button panel-toggle" onClick={() => setInspectorOpen(!inspectorOpen)} aria-label={inspectorOpen ? 'Hide inspector' : 'Show inspector'}>{inspectorOpen ? 'Hide inspector' : 'Show inspector'}</button></div>
+      <div className="toolbar-group right-group"><button className="text-button panel-toggle" onClick={() => setLibraryOpen(!libraryOpen)} aria-label={libraryOpen ? 'Hide node library' : 'Show node library'}>{libraryOpen ? 'Hide library' : 'Show library'}</button><button className="text-button panel-toggle" onClick={() => setSettingsOpen(true)} disabled={!selectedNode} aria-label="Open selected node settings">Node settings</button></div>
     </header>
-    {libraryOpen && <aside className="library" aria-label="Node library"><div className="panel-header"><h2 className="panel-title">Node library</h2><span className="panel-count">{descriptors.length} nodes</span></div><div className="search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search nodes" aria-label="Search nodes" /></div><div className="library-list">{categories.map((category) => { const items = descriptors.filter((item) => item.category === category && item.label.toLowerCase().includes(query.toLowerCase().trim())); return items.length > 0 && <section className="library-category" key={category}><div className="category-heading"><span>{category}</span><span>{String(items.length).padStart(2, '0')}</span></div>{items.map((item) => <button className="library-item" key={item.kind} onClick={() => addNode(item.kind)} draggable onDragStart={(event) => { event.dataTransfer.setData('application/aurou-node', item.kind); event.dataTransfer.effectAllowed = 'copy'; }} title={`Add ${item.label} to graph`}><span className={`category-square ${category.toLowerCase()}`} /><span>{item.label}</span><span className="library-plus">+</span></button>)}</section>; })}{!descriptors.some((item) => item.label.toLowerCase().includes(query.toLowerCase().trim())) && <p className="empty-search">No matching nodes</p>}</div><div className="library-foot">Click or drag a node onto the canvas</div></aside>}
-    {libraryOpen && <div className="resize-handle resize-left" role="separator" aria-label="Resize node library" onPointerDown={(event) => resize('left', event)} />}
-    <main ref={canvasRef} className={`canvas-area ${previewMotion ? 'motion-on' : 'motion-off'}`} aria-label="Audio routing graph" onPointerMove={(event) => { const bounds = event.currentTarget.getBoundingClientRect(); fluidDotsRef.current?.move(event.clientX - bounds.left, event.clientY - bounds.top); }} onPointerLeave={() => fluidDotsRef.current?.leave()} onDrop={onDrop} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}>
+    {libraryOpen && <aside className="library" aria-label="Node library" inert={settingsOpen}><div className="panel-header"><h2 className="panel-title">Node library</h2><span className="panel-count">{descriptors.length} nodes</span></div><div className="search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search nodes" aria-label="Search nodes" /></div><div className="library-list">{categories.map((category) => { const items = descriptors.filter((item) => item.category === category && item.label.toLowerCase().includes(query.toLowerCase().trim())); return items.length > 0 && <section className="library-category" key={category}><div className="category-heading"><span>{category}</span><span>{String(items.length).padStart(2, '0')}</span></div>{items.map((item) => <button className="library-item" key={item.kind} onClick={() => addNode(item.kind)} draggable onDragStart={(event) => { event.dataTransfer.setData('application/aurou-node', item.kind); event.dataTransfer.effectAllowed = 'copy'; }} title={`Add ${item.label} to graph`}><span className={`category-square ${category.toLowerCase()}`} /><span>{item.label}</span><span className="library-plus">+</span></button>)}</section>; })}{!descriptors.some((item) => item.label.toLowerCase().includes(query.toLowerCase().trim())) && <p className="empty-search">No matching nodes</p>}</div><div className="library-foot">Click or drag a node onto the canvas</div></aside>}
+    {libraryOpen && <div className="resize-handle resize-left" role="separator" aria-label="Resize node library" onPointerDown={resizeLibrary} />}
+    <main ref={canvasRef} inert={settingsOpen} className={`canvas-area ${previewMotion ? 'motion-on' : 'motion-off'}`} aria-label="Audio routing graph" onPointerMove={(event) => { const bounds = event.currentTarget.getBoundingClientRect(); fluidDotsRef.current?.move(event.clientX - bounds.left, event.clientY - bounds.top); }} onPointerLeave={() => fluidDotsRef.current?.leave()} onDrop={onDrop} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}>
       <FluidDots ref={fluidDotsRef} />
-      <ReactFlow nodes={graph.nodes} edges={graph.edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={isValidConnection} onConnectEnd={(_, state) => { if (!state.isValid && state.fromNode) { const error = state.toNode ? connectionError(graphRef.current, state.fromNode.id, state.toNode.id, state.fromHandle.id ?? null, state.toHandle?.id ?? null) : null; setNotice(error ?? 'Drop onto a compatible input. Mono microphone output needs a Channel Mapper before stereo nodes.'); } }} onNodeDragStart={() => { past.current.push(copyGraph(graphRef.current)); future.current = []; }} onNodeDragStop={() => setRevision((value) => value + 1)} onNodeClick={(_, node) => setSelectedId(node.id)} onPaneClick={() => { setSelectedId(null); setMenu(null); }} onSelectionChange={({ nodes }) => setSelectedId(nodes[0]?.id ?? null)} onPaneContextMenu={(event) => openContextMenu(event, null)} onNodeContextMenu={(event, node) => openContextMenu(event, node.id)} onEdgeContextMenu={(event, edge) => openContextMenu(event, null, edge.id)} onMoveEnd={(_, viewport) => setZoom(viewport.zoom)} onInit={() => requestAnimationFrame(centerGraph)} minZoom={0.35} maxZoom={1.7} panOnDrag={[1]} selectionOnDrag deleteKeyCode={null} multiSelectionKeyCode={['Shift', 'Control']} defaultEdgeOptions={{ type: 'smoothstep' }} />
+      <ReactFlow nodes={graph.nodes} edges={graph.edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={isValidConnection} onConnectEnd={(_, state) => { if (!state.isValid && state.fromNode) { const error = state.toNode ? connectionError(graphRef.current, state.fromNode.id, state.toNode.id, state.fromHandle.id ?? null, state.toHandle?.id ?? null) : null; setNotice(error ?? 'Drop onto a compatible input. Mono microphone output needs a Channel Mapper before stereo nodes.'); } }} onNodeDragStart={() => { past.current.push(copyGraph(graphRef.current)); future.current = []; }} onNodeDragStop={() => setRevision((value) => value + 1)} onNodeClick={(_, node) => { setSelectedId(node.id); setSettingsOpen(true); }} onPaneClick={() => { setSelectedId(null); setSettingsOpen(false); setMenu(null); }} onSelectionChange={({ nodes }) => { setSelectedId(nodes[0]?.id ?? null); if (!nodes.length) setSettingsOpen(false); }} onPaneContextMenu={(event) => openContextMenu(event, null)} onNodeContextMenu={(event, node) => openContextMenu(event, node.id)} onEdgeContextMenu={(event, edge) => openContextMenu(event, null, edge.id)} onMoveEnd={(_, viewport) => setZoom(viewport.zoom)} onInit={() => requestAnimationFrame(centerGraph)} minZoom={0.35} maxZoom={1.7} panOnDrag={[1]} selectionOnDrag deleteKeyCode={null} multiSelectionKeyCode={['Shift', 'Control']} defaultEdgeOptions={{ type: 'smoothstep' }} />
       <div className="canvas-caption">Route canvas <span>/</span> 01</div><div className="canvas-status-chip"><i aria-hidden="true" />Editor only</div>
       <div className="canvas-controls"><button onClick={() => zoomOut()} aria-label="Zoom out">−</button><span>{Math.round(zoom * 100)}%</span><button onClick={() => zoomIn()} aria-label="Zoom in">+</button><span className="toolbar-divider" /><button onClick={centerGraph}>Fit view</button><span className="toolbar-divider" /><button className={`motion-toggle ${previewMotion ? 'active' : ''}`} onClick={() => setPreviewMotion((value) => !value)} aria-pressed={previewMotion} title="Decorative route animation only; audio engine is not connected">{previewMotion ? 'Motion on' : 'Motion off'}</button></div>
       <div className="canvas-legend"><span><i className="legend-mono" />Mono</span><span><i className="legend-stereo" />Stereo</span></div>
       {menu && <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu" aria-label="Graph context menu" onContextMenu={(event) => event.preventDefault()}><div className="context-heading">Canvas</div><button role="menuitem" onClick={selectAll}>Select all nodes <span>Ctrl+A</span></button><button role="menuitem" onClick={() => { centerGraph(); setMenu(null); }}>Fit view</button>{menu.edgeId ? <><div className="context-heading">Connection</div><button role="menuitem" onClick={() => deleteEdge(menu.edgeId!)}>Remove connection <span>Del</span></button></> : (menu.nodeId || graph.nodes.some((node) => node.selected)) && <><div className="context-heading">Selection</div><button role="menuitem" onClick={duplicateSelected}>Duplicate selected nodes <span>Ctrl+D</span></button><button role="menuitem" onClick={deleteSelected}>Delete selected nodes <span>Del</span></button></>}<div className="context-heading">Add node</div>{categories.map((category) => <section className="context-category" key={category}><div>{category}</div>{descriptors.filter((item) => item.category === category).map((item) => <button role="menuitem" key={item.kind} onClick={() => addNode(item.kind, menu.flow)}>{item.label}</button>)}</section>)}<button role="menuitem" onClick={() => setMenu(null)}>Close <span>Esc</span></button></div>}
     </main>
-    {inspectorOpen && <div className="resize-handle resize-right" role="separator" aria-label="Resize inspector" onPointerDown={(event) => resize('right', event)} />}
-    {inspectorOpen && <Inspector node={selectedNode} onChange={changeData} />}
-    <footer className="statusbar"><div className="status-group"><span className="status-engine"><i className="status-dot" />Editor only</span><span>Audio engine not connected</span><span className="status-message" role="status">{notice}</span></div><div className="status-group"><span>{graph.nodes.length} nodes · {graph.edges.length} routes</span><span>Revision {revision}</span></div></footer>
+    <footer className="statusbar" inert={settingsOpen}><div className="status-group"><span className="status-engine"><i className="status-dot" />Editor only</span><span>Audio engine not connected</span><span className="status-message" role="status">{notice}</span></div><div className="status-group"><span>{graph.nodes.length} nodes · {graph.edges.length} routes</span><span>Revision {revision}</span></div></footer>
+    {settingsOpen && selectedNode && <div className="settings-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) closeSettings(); }}>
+      <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={(event) => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSettings(); return; }
+        if (event.key !== 'Tab') return;
+        const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'));
+        const first = focusable[0], last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }}>
+        <header className="settings-header"><div className="settings-heading"><span>NODE SETTINGS · LOCAL STATE</span><h2 id="settings-title">{selectedNode.data.label}</h2><small>{selectedNode.data.subtitle}</small></div><button ref={settingsCloseRef} className="settings-close" type="button" onClick={closeSettings} aria-label="Close node settings" title="Close settings">×</button></header>
+        <div className="settings-body"><Inspector node={selectedNode} onChange={changeData} /></div>
+      </section>
+    </div>}
   </div>;
 }
 

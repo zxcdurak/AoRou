@@ -32,15 +32,15 @@ Left Panel
 Center
   Graph Canvas
 
-Right Panel
-  Inspector
+Overlay
+  Selected Node Settings / Inspector
 
 Bottom Bar
   Engine Status / Warnings / Diagnostics
 
-The Canvas must remain the dominant area.
+The Canvas must remain the dominant area. Node settings open in a centered modal over the canvas, with a dimmed backdrop. Close with Escape, the close control, or a click outside the dialog.
 
-Side panels should be resizable and collapsible.
+The node library side panel should be resizable and collapsible.
 
 ## 3. Canvas interactions
 
