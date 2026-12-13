@@ -1,3 +1,4 @@
+use crate::control_queue::EngineParameterUpdate;
 use crate::dsp::{
     ChannelMapperProcessor, DspError, GainProcessor, LimiterProcessor, MeterProcessor,
     MeterReading, MuteProcessor, ParametricEqProcessor,
@@ -90,6 +91,41 @@ impl From<GraphError> for GraphExecutionError {
 }
 
 impl From<DspError> for GraphExecutionError {
+    fn from(error: DspError) -> Self {
+        Self::Dsp(error)
+    }
+}
+
+/// Allocation-free error result for applying a queued parameter update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphControlError {
+    UnknownNodeIndex(usize),
+    WrongNodeKind {
+        node_index: usize,
+        expected: &'static str,
+    },
+    Dsp(DspError),
+}
+
+impl Display for GraphControlError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownNodeIndex(index) => write!(formatter, "Unknown graph node index: {index}"),
+            Self::WrongNodeKind {
+                node_index,
+                expected,
+            } => write!(
+                formatter,
+                "Graph node {node_index} is not a {expected} node"
+            ),
+            Self::Dsp(error) => Display::fmt(error, formatter),
+        }
+    }
+}
+
+impl Error for GraphControlError {}
+
+impl From<DspError> for GraphControlError {
     fn from(error: DspError) -> Self {
         Self::Dsp(error)
     }
@@ -322,6 +358,69 @@ impl GraphProcessor {
         Ok(())
     }
 
+    /// Resolves a node index for control-side command construction.
+    pub fn node_index(&self, node_id: &str) -> Option<usize> {
+        self.nodes.iter().position(|node| node.id == node_id)
+    }
+
+    /// Iterates node IDs in the deterministic order used by pre-resolved command indices.
+    pub fn node_ids_in_order(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().map(|node| node.id.as_str())
+    }
+
+    /// Applies a typed command by pre-resolved index without allocating.
+    pub fn apply_parameter_update(
+        &mut self,
+        node_index: usize,
+        update: EngineParameterUpdate,
+    ) -> Result<(), GraphControlError> {
+        let sample_rate_hz = self.sample_rate_hz;
+        let node = self
+            .nodes
+            .get_mut(node_index)
+            .ok_or(GraphControlError::UnknownNodeIndex(node_index))?;
+        match (&mut node.processor, update) {
+            (Processor::Gain(processor), EngineParameterUpdate::GainDb(gain_db)) => {
+                *processor = GainProcessor::from_db(gain_db)?;
+                Ok(())
+            }
+            (Processor::Mute(processor), EngineParameterUpdate::Muted(muted)) => {
+                processor.set_muted(muted);
+                Ok(())
+            }
+            (
+                Processor::Eq(processor),
+                EngineParameterUpdate::EqBand {
+                    band_index,
+                    parameters,
+                },
+            ) => processor
+                .set_band(usize::from(band_index), sample_rate_hz, parameters)
+                .map_err(GraphControlError::Dsp),
+            (
+                Processor::Limiter(processor),
+                EngineParameterUpdate::Limiter {
+                    ceiling_dbfs,
+                    release_ms,
+                },
+            ) => processor
+                .set_parameters(sample_rate_hz, ceiling_dbfs, release_ms)
+                .map_err(GraphControlError::Dsp),
+            _ => {
+                let expected = match update {
+                    EngineParameterUpdate::GainDb(_) => "Gain",
+                    EngineParameterUpdate::Muted(_) => "Mute",
+                    EngineParameterUpdate::EqBand { .. } => "EQ",
+                    EngineParameterUpdate::Limiter { .. } => "Limiter",
+                };
+                Err(GraphControlError::WrongNodeKind {
+                    node_index,
+                    expected,
+                })
+            }
+        }
+    }
+
     pub fn set_gain_db(&mut self, node_id: &str, gain_db: f32) -> Result<(), GraphExecutionError> {
         let node = self.runtime_node_mut(node_id)?;
         let Processor::Gain(processor) = &mut node.processor else {
@@ -387,7 +486,7 @@ impl GraphProcessor {
     ) -> Result<(), GraphExecutionError> {
         let sample_rate_hz = self.sample_rate_hz;
         let node = self.runtime_node_mut(node_id)?;
-        let NodeKind::Limiter { channels, .. } = node.kind else {
+        let NodeKind::Limiter { .. } = node.kind else {
             return Err(GraphExecutionError::WrongNodeKind {
                 node: node_id.to_owned(),
                 expected: "Limiter",
@@ -399,8 +498,7 @@ impl GraphProcessor {
                 expected: "Limiter",
             });
         };
-        *processor =
-            LimiterProcessor::new(sample_rate_hz, channels.count(), ceiling_dbfs, release_ms)?;
+        processor.set_parameters(sample_rate_hz, ceiling_dbfs, release_ms)?;
         Ok(())
     }
 

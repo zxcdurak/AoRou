@@ -65,14 +65,20 @@ Do not develop a custom driver in M1.
   - Meter readings are queried from the Rust block executor; UI telemetry remains a later integration task
   - Limiter uses instant attack and exponential release; true-peak oversampling is not implemented
 - [x] Build deterministic graph validation and offline DSP unit tests
-- [ ] Define versioned project schema
+- [x] Define versioned project schema
+  - Rust v1 JSON codec preserves typed node settings, layout, connections, viewport, and stable device endpoint references; local file actions and UI/backend transfer remain M4/M6 work
 
 ## M3 — Real-Time Engine
 
-- [ ] Implement preallocated audio buffers
-- [ ] Add bounded control queues
+- [x] Implement preallocated per-node graph buffers in `GraphProcessor` (endpoint I/O buffers remain pending with WASAPI integration)
+- [x] Add bounded control queues
+  - Lock-free SPSC queue carries revision-tagged, index-addressed parameter commands; enqueue/dequeue are nonblocking, and a full queue returns the rejected command
+- [x] Apply bounded parameter commands on the audio side at block boundaries
+  - `AudioBlockEngine` applies at most 32 commands per block, skips stale revisions, and counts rejected updates without logging or allocating
 - [ ] Separate control and real-time threads
-- [ ] Implement revision-based graph activation
+- [x] Implement revision-based graph activation
+  - Control prepares processors off-thread; audio side activates one newer revision at a block boundary and returns old/stale graphs through a bounded reclaim queue without destroying them in the audio path
+  - Reclaim backpressure defers later swaps; parameter commands for a future revision remain queued until that revision activates
 - [ ] Handle underruns and overruns
 - [ ] Implement parameter smoothing
 - [ ] Add bounded aggregated telemetry

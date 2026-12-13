@@ -417,6 +417,19 @@ impl LimiterProcessor {
         })
     }
 
+    /// Updates the ceiling and release while preserving the current gain envelope.
+    pub fn set_parameters(
+        &mut self,
+        sample_rate_hz: f32,
+        ceiling_dbfs: f32,
+        release_ms: f32,
+    ) -> Result<(), DspError> {
+        let updated = Self::new(sample_rate_hz, self.channels, ceiling_dbfs, release_ms)?;
+        self.ceiling_linear = updated.ceiling_linear;
+        self.release_coefficient = updated.release_coefficient;
+        Ok(())
+    }
+
     /// Limits interleaved mono/stereo samples without allocation; stereo gain is linked.
     pub fn process(&mut self, samples: &mut [f32]) -> Result<(), DspError> {
         if !samples.len().is_multiple_of(self.channels) {
@@ -626,6 +639,21 @@ mod tests {
         invalid.copy_from_slice(&[f32::NAN, f32::INFINITY]);
         clean_limiter.process(&mut invalid).unwrap();
         assert_eq!(invalid, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn limiter_parameter_updates_preserve_the_current_gain_envelope() {
+        let mut limiter = LimiterProcessor::new(1_000.0, 1, -6.0, 1_000.0).unwrap();
+        let mut loud = [1.0];
+        limiter.process(&mut loud).unwrap();
+        limiter.set_parameters(1_000.0, -12.0, 1_000.0).unwrap();
+
+        let mut quiet = [0.1];
+        limiter.process(&mut quiet).unwrap();
+        let previous_gain = 10.0_f32.powf(-6.0 / 20.0);
+        let release_coefficient = (-1.0_f32 / 1_000.0).exp();
+        let expected_gain = 1.0 + release_coefficient * (previous_gain - 1.0);
+        assert!((quiet[0] - 0.1 * expected_gain).abs() < 0.0001);
     }
 
     #[test]

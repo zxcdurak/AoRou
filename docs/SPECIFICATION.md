@@ -49,13 +49,13 @@ FR-12: Provide essential DSP processing nodes. [Rust block execution connects Ga
 FR-13: Display aggregated signal activity and audio meters. [Rust Meter reports peak, RMS, dBFS, and clipping for the most recently processed block; frontend display and bounded engine telemetry are pending]
 FR-14: Support start, stop, and global output mute. [Pending backend]
 FR-15: Show unavailable devices without deleting graph nodes. [Implemented in the editor: unavailable and missing assignments remain visible; project persistence is pending]
-FR-16: Save and load versioned local project files. [Pending]
+FR-16: Save and load versioned local project files. [Version 1 JSON schema and Rust codec are defined; local file I/O, editor actions, and frontend/backend graph transfer are pending]
 FR-17: Support undo and redo for graph editing. [Implemented in frontend]
 FR-18: Display operational errors and diagnostics. [Pending backend]
 FR-19: Support keyboard shortcuts and accessible controls. [Implemented in the frontend: undo/redo, Ctrl+A, Ctrl+D, Delete/Backspace, and Escape; accessible labeling is present on editor controls]
 FR-20: Separate editable graph state from the active engine graph. [Pending engine integration]
 
-Frontend graph model: typed port descriptors and connection checks for channel compatibility, occupied inputs, and cycles. Rust validates and compiles a typed graph into deterministic order, then executes bounded blocks through preallocated node buffers. Frontend graphs are not yet serialized or submitted to Rust, and the block executor is not connected to WASAPI or real-time activation. Example editor graph:
+Frontend graph model: typed port descriptors and connection checks for channel compatibility, occupied inputs, and cycles. Rust validates and compiles a typed graph into deterministic order, then executes bounded blocks through preallocated node buffers. The frontend graph is not yet mapped to the versioned project document or submitted to Rust, and the block executor is not connected to WASAPI or real-time activation. Example editor graph:
 Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 
 Signal bars in node cards are static demo decoration, not measured audio activity. The Tauri desktop app discovers Windows endpoint names and IDs. The Inspector filters devices by direction, supports search by name or endpoint ID, separates available from unavailable endpoints, and distinguishes repeated names with ID suffixes. On the verified Windows machine, enumeration returned 56 endpoints; three required fallback names because Windows did not provide a readable friendly name. Graph assignments remain in memory and do not open devices or start capture/render. Gain/EQ controls edit frontend state only; no Tauri graph command transfers those values into the Rust block executor.

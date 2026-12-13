@@ -120,18 +120,27 @@ Current Rust M2 modules (`src-tauri/src/graph.rs`, `src-tauri/src/dsp.rs`):
 - Mixer sums aligned input slices without implicit normalization or clipping. Non-finite input and intermediate samples are replaced with silence.
 - Deterministic tests cover compiler validation, integrated multi-node execution, block errors, runtime parameter changes, EQ response and bounds, Meter readings, Limiter behavior, Channel Mapper output, and standalone DSP primitives.
 
-This is a Rust block-processing API, not a running WASAPI engine. The caller must provide source blocks and an output buffer. Graph construction and its allocations happen outside processing; the API does not perform Tauri graph transfer, device I/O, graph activation, queueing, or real-time scheduling.
+This is a Rust block-processing API, not a running WASAPI engine. The caller must provide source blocks and an output buffer. Graph construction and its allocations happen outside processing; the executor API does not perform Tauri graph transfer, device I/O, graph activation, queue draining, or real-time scheduling.
+
+M3 block runtime (`src-tauri/src/control_queue.rs`, `src-tauri/src/graph_activation.rs`, `src-tauri/src/audio_engine.rs`): fixed-capacity `rtrb` SPSC queues carry parameter commands, prepared graphs, and reclaimed processors. Queue creation and destruction stay on the control side; queue reads/writes are lock-free and nonblocking. `AudioBlockEngine::prepare` validates the initial graph and allocates processors/buffers on the control side; the prepared runtime can then move to an audio callback or worker. At each block boundary it activates at most one newer graph revision, returns the old processor to the control side, and defers further swaps if the reclaim queue is full. Stale graph revisions are returned for control-side disposal. It drains at most 32 parameter commands per block, skips stale commands, holds future-revision commands until activation, and counts invalid updates without logging or allocating. Limiter updates preserve the current gain envelope. This block runtime is not yet wired to WASAPI or a production audio thread.
 
 Example editor graph (demo only):
 Microphone → Channel Mapper → Gain → Parametric EQ → Audio Output
 
+Implemented project contract (`src-tauri/src/project.rs`):
+- Version 1 JSON document with strict format/version checks and structured validation errors
+- Typed node variants store DSP settings, bypass/mute state, channel layout, editor position, and optional stable device endpoint ID plus last-known display name
+- Edges store stable IDs and named source/target ports; optional viewport state stores pan and zoom
+- Unknown fields in v1 are rejected; unsupported schema versions are rejected rather than interpreted as v1
+- The codec validates document structure and parameter ranges but does not replace full graph port/cycle validation before activation
+
 Not implemented yet:
-- Mapping/serialization of frontend graph revisions into the Rust graph model or a Tauri graph command
+- Mapping/serialization of frontend graph revisions into the Rust project document or runtime graph, or a Tauri graph command
 - Offline file rendering/export; the block API only writes to a caller-provided buffer
 - Production WASAPI format negotiation across engine and virtual driver formats
 - AuRou virtual audio driver, cable-pair management, and signed installer
-- Real-time graph activation, buffer management, and processing
-- Project file serialization with device references
+- WASAPI-driven real-time graph activation, endpoint I/O buffers, and scheduling
+- Local project file reads/writes, editor save/load actions, and frontend mapping to/from the v1 project document
 
 Node meter bars remain static presentation placeholders and do not represent measured signal. Default device assignments are placeholders; a selected Windows endpoint displays its discovered name and stable ID.
 
@@ -228,21 +237,17 @@ Do not assume all devices can use the internal graph format.
 
 ## 8. Project files
 
-Use versioned JSON documents.
+Use versioned JSON documents. The Rust v1 contract is `ProjectDocumentV1` in `src-tauri/src/project.rs`:
 
-Store:
-- Schema version
-- Project identifier
-- Nodes
-- Edges
-- Parameters
-- Layout
-- Device references
-- Audio settings
+- Envelope: `format` (`aurou-project`), `schemaVersion` (`1`), stable opaque `projectId`, `graph`, and optional `viewport`
+- Each node stores its stable ID, editor position, tagged node kind, channel layout, and kind-specific settings
+- Microphone, System Audio, and Audio Output nodes may store a device reference with the stable Windows endpoint ID and last-known display name; keeping that ID preserves missing devices
+- Edges store stable IDs and named source/target ports
+- Viewport stores canvas pan and zoom; labels, port descriptors, and other derived UI decoration are rebuilt by the editor
+- V1 rejects unknown fields and unsupported versions; later versions require an explicit migration path
+- The codec validates IDs, references, finite positions, viewport values, and supported parameter bounds. Full graph port/cycle validation still runs before activation
 
-Store stable device identifiers, not just display names.
-
-Do not store raw captured audio in project files.
+The codec currently serializes/deserializes JSON strings only. Filesystem access, editor save/load actions, and mapping between React Flow and this DTO are separate M4/M6 work. Never store captured audio or PCM buffers in project files.
 
 ## 9. Frontend organization
 

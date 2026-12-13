@@ -1,11 +1,15 @@
 use serde::Serialize;
 
 mod audio_capture;
+pub mod audio_engine;
 mod audio_format;
 mod audio_output;
+pub mod control_queue;
 pub mod dsp;
 pub mod graph;
+pub mod graph_activation;
 pub mod graph_executor;
+pub mod project;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
