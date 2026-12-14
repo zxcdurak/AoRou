@@ -70,19 +70,27 @@ Do not develop a custom driver in M1.
 
 ## M3 — Real-Time Engine
 
-- [x] Implement preallocated per-node graph buffers in `GraphProcessor` (endpoint I/O buffers remain pending with WASAPI integration)
+- [x] Implement preallocated per-node graph buffers in `GraphProcessor` (the initial WASAPI worker owns preallocated endpoint processing buffers)
 - [x] Add bounded control queues
   - Lock-free SPSC queue carries revision-tagged, index-addressed parameter commands; enqueue/dequeue are nonblocking, and a full queue returns the rejected command
 - [x] Apply bounded parameter commands on the audio side at block boundaries
   - `AudioBlockEngine` applies at most 32 commands per block, skips stale revisions, and counts rejected updates without logging or allocating
-- [ ] Separate control and real-time threads
+- [x] Separate control and real-time threads
+  - `AudioThreadWorker` owns the prepared `AudioBlockEngine` on a dedicated OS thread, accepts nonblocking stop requests, and returns the stopped runtime to the control side after joining
+- [x] Add an explicit initial WASAPI graph worker
+  - Rust `WasapiGraphWorker` captures one selected microphone or loopback endpoint, processes the prepared graph, and renders to a distinct selected output; startup is explicit and shutdown joins the worker
+  - Adapter requires 48 kHz mono/stereo 32-bit IEEE-float mix formats, maps mono/stereo endpoint layouts to graph layouts, and uses a bounded capture ring with occupancy-controlled linear interpolation. Atomic snapshots expose lifecycle and bounded packet/frame counters; `try_result` exposes completed stream errors without joining. Device invalidation requires explicit endpoint refresh/restart. Typed graph conversion and explicit Tauri/UI Start, Stop, status, and bounded per-node peak/RMS indicators are implemented. The user manually confirmed an audible Windows route; format/performance measurements and other-format conversion remain pending
 - [x] Implement revision-based graph activation
   - Control prepares processors off-thread; audio side activates one newer revision at a block boundary and returns old/stale graphs through a bounded reclaim queue without destroying them in the audio path
   - Reclaim backpressure defers later swaps; parameter commands for a future revision remain queued until that revision activates
-- [ ] Handle underruns and overruns
-- [ ] Implement parameter smoothing
-- [ ] Add bounded aggregated telemetry
-- [ ] Stress-test graph replacement
+- [x] Handle underruns and overruns
+  - `process_realtime_block` pads missing input frames with silence, discards excess input frames, caps processing at prepared capacity, and silence-fills the output tail; saturating counters record underrun, overrun, and rejected-block totals. The WASAPI worker passes capture underruns into this policy, counts silent/discontinuous packets, and stops explicitly on capture-ring overflow or endpoint invalidation; automatic device recovery remains pending
+- [x] Implement parameter smoothing
+  - Gain changes use a five-millisecond linear ramp with one shared gain value per interleaved frame, preserving stereo balance without allocating during processing
+- [x] Add bounded aggregated telemetry
+  - Fixed-size snapshots publish every 2,400 graph frames (20 Hz at 48 kHz) through a bounded SPSC queue; include cumulative engine counters, up to 8 Meter summaries, and measured output peak/RMS for at most 256 nodes. The Tauri status command returns the newest snapshot and the UI polls at 5 Hz; no PCM is exposed.
+- [x] Stress-test graph replacement
+  - Deterministic stress coverage runs 127 successive revisions under reclaim backpressure, verifies every retired revision is reclaimed once and every matching command is applied, and checks prepared-queue saturation/retry
 
 ## M4 — Graph Editor
 
@@ -112,6 +120,8 @@ Do not develop a custom driver in M1.
 ## M6 — Integrated MVP
 
 - [ ] Integrate UI and Rust control plane
+  - [x] Submit a typed graph snapshot and revision on explicit Start; expose Stop and lifecycle/error status in the editor
+  - [ ] Add live graph replacement, telemetry display, and Windows hardware verification
 - [ ] Test physical device routing
 - [ ] Test routing through AuRou-owned virtual cable pairs
 - [ ] Test microphone disconnect/reconnect

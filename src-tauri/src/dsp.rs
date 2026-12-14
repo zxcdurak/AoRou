@@ -3,6 +3,7 @@ use std::fmt::{Display, Formatter};
 
 const MIN_GAIN_DB: f32 = -120.0;
 const MAX_GAIN_DB: f32 = 24.0;
+const GAIN_SMOOTHING_MILLISECONDS: f32 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DspError {
@@ -66,33 +67,96 @@ impl Error for DspError {}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GainProcessor {
-    linear_gain: f32,
+    current_gain: f32,
+    target_gain: f32,
+    gain_step: f32,
+    smoothing_frames: usize,
+    frames_remaining: usize,
+    channels: usize,
 }
 
 impl GainProcessor {
     pub fn from_db(gain_db: f32) -> Result<Self, DspError> {
-        if !gain_db.is_finite() {
-            return Err(DspError::InvalidGain);
-        }
-        if !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(&gain_db) {
-            return Err(DspError::GainOutOfRange);
-        }
+        let gain = linear_gain_from_db(gain_db)?;
         Ok(Self {
-            linear_gain: 10.0_f32.powf(gain_db / 20.0),
+            current_gain: gain,
+            target_gain: gain,
+            gain_step: 0.0,
+            smoothing_frames: 0,
+            frames_remaining: 0,
+            channels: 1,
         })
     }
 
+    /// Creates a gain processor that smooths target changes over five milliseconds.
+    pub fn smoothed_from_db(
+        gain_db: f32,
+        sample_rate_hz: f32,
+        channels: usize,
+    ) -> Result<Self, DspError> {
+        if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
+            return Err(DspError::InvalidSampleRate);
+        }
+        if !(1..=2).contains(&channels) {
+            return Err(DspError::InvalidChannelCount);
+        }
+        let mut processor = Self::from_db(gain_db)?;
+        processor.channels = channels;
+        processor.smoothing_frames =
+            ((sample_rate_hz * GAIN_SMOOTHING_MILLISECONDS / 1000.0).round() as usize).max(1);
+        Ok(processor)
+    }
+
+    /// Retargets gain without replacing the processor's smoothing state.
+    pub fn set_gain_db(&mut self, gain_db: f32) -> Result<(), DspError> {
+        let target_gain = linear_gain_from_db(gain_db)?;
+        self.target_gain = target_gain;
+        self.frames_remaining = self.smoothing_frames;
+        if self.frames_remaining == 0 {
+            self.current_gain = target_gain;
+            self.gain_step = 0.0;
+        } else {
+            self.gain_step = (target_gain - self.current_gain) / self.frames_remaining as f32;
+        }
+        Ok(())
+    }
+
     /// Processes a preallocated interleaved buffer in place.
-    pub fn process(&self, samples: &mut [f32]) {
-        for sample in samples {
-            let gained = if sample.is_finite() {
-                *sample * self.linear_gain
-            } else {
-                0.0
-            };
-            *sample = if gained.is_finite() { gained } else { 0.0 };
+    pub fn process(&mut self, samples: &mut [f32]) {
+        for frame in samples.chunks_mut(self.channels) {
+            self.advance_gain();
+            for sample in frame {
+                let gained = if sample.is_finite() {
+                    *sample * self.current_gain
+                } else {
+                    0.0
+                };
+                *sample = if gained.is_finite() { gained } else { 0.0 };
+            }
         }
     }
+
+    fn advance_gain(&mut self) {
+        if self.frames_remaining == 0 {
+            return;
+        }
+        self.current_gain += self.gain_step;
+        self.frames_remaining -= 1;
+        if self.frames_remaining == 0 {
+            self.current_gain = self.target_gain;
+            self.gain_step = 0.0;
+        }
+    }
+}
+
+fn linear_gain_from_db(gain_db: f32) -> Result<f32, DspError> {
+    if !gain_db.is_finite() {
+        return Err(DspError::InvalidGain);
+    }
+    if !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(&gain_db) {
+        return Err(DspError::GainOutOfRange);
+    }
+    Ok(10.0_f32.powf(gain_db / 20.0))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -317,6 +381,31 @@ impl Default for MeterReading {
     }
 }
 
+impl MeterReading {
+    /// Measures a bounded sample slice without modifying it or allocating.
+    pub fn from_samples(samples: &[f32]) -> Self {
+        let mut peak = 0.0_f32;
+        let mut sum_squares = 0.0_f64;
+        for sample in samples.iter().copied() {
+            let sanitized = if sample.is_finite() { sample } else { 0.0 };
+            peak = peak.max(sanitized.abs());
+            sum_squares += f64::from(sanitized) * f64::from(sanitized);
+        }
+        let rms = if samples.is_empty() {
+            0.0
+        } else {
+            (sum_squares / samples.len() as f64).sqrt() as f32
+        };
+        Self {
+            peak_linear: peak,
+            rms_linear: rms,
+            peak_dbfs: linear_to_dbfs(peak),
+            rms_dbfs: linear_to_dbfs(rms),
+            clipping: peak >= 1.0,
+        }
+    }
+}
+
 /// Measures one bounded block and passes sanitized samples through unchanged.
 #[derive(Debug, Clone, Copy)]
 pub struct MeterProcessor {
@@ -512,19 +601,48 @@ mod tests {
 
     #[test]
     fn gain_supports_unity_and_decibel_conversion() {
-        let unity = GainProcessor::from_db(0.0).unwrap();
+        let mut unity = GainProcessor::from_db(0.0).unwrap();
         let mut samples = [-1.0, -0.25, 0.0, 0.5, 1.0];
         unity.process(&mut samples);
         assert_eq!(samples, [-1.0, -0.25, 0.0, 0.5, 1.0]);
 
-        let doubled = GainProcessor::from_db(6.0206).unwrap();
+        let mut doubled = GainProcessor::from_db(6.0206).unwrap();
         let mut sample = [0.25];
         doubled.process(&mut sample);
         assert!((sample[0] - 0.5).abs() < 0.0001);
     }
 
     #[test]
+    fn gain_smoothing_reaches_target_with_linked_stereo_frames() {
+        let mut gain = GainProcessor::smoothed_from_db(0.0, 1_000.0, 2).unwrap();
+        gain.set_gain_db(6.0206).unwrap();
+
+        let mut samples = [1.0; 8];
+        gain.process(&mut samples);
+        assert_eq!(samples[0], samples[1]);
+        assert_eq!(samples[2], samples[3]);
+        assert_eq!(samples[4], samples[5]);
+        assert_eq!(samples[6], samples[7]);
+        assert!(samples[0] < samples[2]);
+        assert!(samples[2] < samples[4]);
+        assert!((samples[6] - 1.8).abs() < 0.0001);
+
+        let mut final_frame = [1.0; 2];
+        gain.process(&mut final_frame);
+        assert!((final_frame[0] - 2.0).abs() < 0.0001);
+        assert_eq!(final_frame[0], final_frame[1]);
+    }
+
+    #[test]
     fn gain_rejects_non_finite_and_out_of_range_parameters() {
+        assert_eq!(
+            GainProcessor::smoothed_from_db(0.0, 0.0, 1),
+            Err(DspError::InvalidSampleRate)
+        );
+        assert_eq!(
+            GainProcessor::smoothed_from_db(0.0, 48_000.0, 0),
+            Err(DspError::InvalidChannelCount)
+        );
         assert_eq!(GainProcessor::from_db(f32::NAN), Err(DspError::InvalidGain));
         assert_eq!(
             GainProcessor::from_db(f32::INFINITY),
@@ -539,7 +657,7 @@ mod tests {
 
     #[test]
     fn processors_clear_non_finite_samples() {
-        let hot_gain = GainProcessor::from_db(24.0).unwrap();
+        let mut hot_gain = GainProcessor::from_db(24.0).unwrap();
         let mut gained = [0.5, f32::NAN, f32::INFINITY, f32::MAX];
         hot_gain.process(&mut gained);
         assert_eq!(gained[1..], [0.0, 0.0, 0.0]);

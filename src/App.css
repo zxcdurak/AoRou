@@ -63,6 +63,9 @@ button:focus-visible, input:focus-visible, .react-flow__node:focus-visible { out
 .icon-button:hover:not(:disabled), .text-button:hover, .canvas-controls button:hover, .library-item:hover { border-color: var(--mint); background: #283239; color: var(--text); }
 .engine-pill { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid #39434d; border-radius: 20px; background: #20262e; color: #cbd5da; font-size: 11px; white-space: nowrap; }
 .engine-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--amber); }
+.engine-running .engine-dot { background: var(--mint); }
+.engine-failed .engine-dot { background: #e36b72; }
+.engine-action { min-width: 76px; }
 
 .library { grid-area: library; display: flex; min-width: 0; flex-direction: column; overflow: auto; border-right: 1px solid #2d363e; background: rgba(25, 30, 37, .96); }
 .panel-header { display: flex; height: 56px; flex: none; align-items: center; justify-content: space-between; padding: 0 14px; border-bottom: 1px solid #2d363e; }
@@ -125,6 +128,7 @@ button:focus-visible, input:focus-visible, .react-flow__node:focus-visible { out
 .audio-node.is-bypassed .node-content { padding-inline: 6px; border: 1px solid #716144; border-radius: 5px; background: #3c362b; }
 .audio-node.is-bypassed .selection-frame { border-color: #a89161; }
 .audio-node.is-bypassed .selection-frame i { background: #f0d49b; }
+.audio-node.has-signal:not(.is-selected):not(.is-bypassed) { border-color: #6ea88f; box-shadow: 0 0 0 1px #79e3bc22, 0 10px 24px #0005; }
 .node-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
 .node-head { display: flex; min-height: 47px; align-items: center; gap: 9px; padding-bottom: 8px; border-bottom: 1px solid #39434b; }
 .node-icon { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border: 1px solid #3b4b52; border-radius: 8px; background: #2c3b42; color: var(--mint); font-size: 14px; }
@@ -136,6 +140,12 @@ button:focus-visible, input:focus-visible, .react-flow__node:focus-visible { out
 .node-title { overflow: hidden; color: #eef4f5; font-size: 13px; font-weight: 650; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 .node-number { align-self: flex-start; flex: none; padding: 3px 4px; border: 1px solid #3a454d; border-radius: 4px; color: #9aa8ae; font: 9px var(--mono); }
 .node-content { display: flex; min-height: 29px; align-items: center; justify-content: space-between; gap: 7px; font-size: 10px; }
+.node-activity { display: flex; height: 9px; align-items: center; gap: 6px; margin: -1px 0 3px; color: #a9beb5; font: 7px/1 var(--mono); }
+.node-activity-value { width: 48px; flex: none; text-align: right; }
+.node-activity-track { height: 3px; flex: 1; overflow: hidden; border-radius: 3px; background: #111820; }
+.node-activity-track i { display: block; height: 100%; border-radius: inherit; background: var(--mint); transition: width .06s linear; }
+.node-activity.is-clipping .node-activity-value { color: #f08c90; }
+.node-activity.is-clipping .node-activity-track i { background: #e36b72; }
 .node-detail { min-width: 0; overflow: hidden; color: #d3dcdf; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .node-bypass { flex: none; padding: 3px 5px; border: 1px solid #8f784d; border-radius: 4px; background: #453c2d; color: #f0d49b; font: 8px/1 var(--mono); letter-spacing: .04em; }
 .node-io { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-top: 7px; border-top: 1px solid #35414a; color: #aab7bd; font: 8px/1 var(--mono); letter-spacing: .03em; text-transform: uppercase; }
@@ -166,6 +176,8 @@ button:focus-visible, input:focus-visible, .react-flow__node:focus-visible { out
 .canvas-caption span { color: var(--mint); }
 .canvas-status-chip { position: absolute; z-index: 4; top: 12px; right: 14px; display: flex; align-items: center; gap: 7px; padding: 7px 11px; border: 1px solid #39444e; border-radius: 20px; background: #171d23e8; color: #aab8c0; font-size: 11px; }
 .canvas-status-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.canvas-status-chip.is-live i { background: var(--mint); box-shadow: 0 0 7px #79e3bc99; }
+.canvas-status-chip.is-live { color: #b7ddcd; }
 .canvas-controls, .canvas-legend { position: absolute; z-index: 4; bottom: 14px; display: flex; align-items: center; border: 1px solid #35404a; border-radius: 10px; background: #171d23e8; font: 11px var(--mono); }
 .canvas-controls { left: 14px; gap: 5px; padding: 5px; }
 .canvas-controls button { min-width: 32px; height: 30px; padding: 0 8px; color: #b7c3ca; }

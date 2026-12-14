@@ -124,7 +124,7 @@ Show:
 - Device Unavailable
 - Engine Stopped
 
-Prefer restrained stroke changes and compact meters.
+Prefer restrained stroke changes and compact meters. The current node meter uses measured output peak telemetry and exposes clipping as a separate state.
 
 Do not require full PCM transfer to the frontend.
 
@@ -156,7 +156,8 @@ The device picker shows:
 - Selected state and a clear Unassigned action
 - Search by display name or endpoint ID
 - A short endpoint ID suffix when friendly names repeat; never merge distinct endpoint IDs
-- Virtual/physical type only when reliably known
+- A clear AuRou-owned virtual/physical label when endpoint ownership is known
+- Paired AuRou cable endpoints with a shared cable name and clear Playback/Recording directions
 
 Keep unavailable and missing assignments visible. Preserve the assigned endpoint ID until the user explicitly chooses a replacement or clears it. Allow explicit device replacement. Provide keyboard access, visible focus, and a bounded scroll area for long endpoint lists. A device name may be unavailable; show a readable fallback label while retaining the endpoint ID.
 
@@ -166,7 +167,7 @@ For output assignments, provide an explicit **Test output (3 sec)** action. Keep
 
 For System Audio assignments, provide an explicit **Test loopback (3 sec)** action. Keep it disabled when no active render endpoint is assigned. Explain that output audio must be playing for non-silent packets; show format (including valid precision when it differs from container depth) and packet/frame summary, and state that captured samples are discarded. Never start loopback automatically.
 
-Do not display Create Virtual Microphone in the MVP.
+AuRou's MVP includes its own virtual audio driver and paired cable endpoints. Show each cable as a clearly named Windows Playback/Recording pair and label AuRou-owned endpoints in the device picker. Keep assignments visible when the driver is missing or unavailable. Show driver status and version in diagnostics, and require an explicit user action plus Windows administrator approval for install, repair, update, and removal. Never change Windows default devices or enable monitoring automatically.
 
 ## 9. Engine states
 

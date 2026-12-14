@@ -13,6 +13,14 @@ pub struct GraphInput<'a> {
     pub samples: &'a [f32],
 }
 
+/// Per-block endpoint buffer conditions reported by tolerant real-time processing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct GraphBlockIoStats {
+    pub input_underrun_frames: u64,
+    pub input_overrun_frames: u64,
+    pub output_overrun_frames: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphExecutionError {
     Graph(GraphError),
@@ -248,6 +256,93 @@ impl GraphProcessor {
         frames: usize,
         output: &mut [f32],
     ) -> Result<(), GraphExecutionError> {
+        self.process_inner(inputs, output_node_id, frames, output, false)
+    }
+
+    /// Processes a real-time block with silence padding and bounded frame truncation.
+    pub(crate) fn process_realtime_block(
+        &mut self,
+        inputs: &[GraphInput<'_>],
+        output_node_id: &str,
+        frames: usize,
+        output: &mut [f32],
+    ) -> Result<GraphBlockIoStats, GraphExecutionError> {
+        let output_index = self
+            .nodes
+            .iter()
+            .position(|node| node.id == output_node_id)
+            .ok_or_else(|| GraphExecutionError::UnknownNode(output_node_id.to_owned()))?;
+        let output_node = &self.nodes[output_index];
+        if !matches!(output_node.kind, NodeKind::Output { .. }) {
+            return Err(GraphExecutionError::NotOutputNode(
+                output_node_id.to_owned(),
+            ));
+        }
+        let output_channels = output_node.kind.buffer_channels();
+        let requested_output_len = frames
+            .checked_mul(output_channels)
+            .ok_or(GraphExecutionError::BufferSizeOverflow)?;
+        if output.len() != requested_output_len {
+            return Err(GraphExecutionError::BufferLengthMismatch {
+                node: output_node_id.to_owned(),
+            });
+        }
+
+        let processed_frames = frames.min(self.max_frames);
+        let processed_output_len = processed_frames * output_channels;
+        self.process_inner(
+            inputs,
+            output_node_id,
+            processed_frames,
+            &mut output[..processed_output_len],
+            true,
+        )?;
+        output[processed_output_len..].fill(0.0);
+
+        let mut stats = GraphBlockIoStats {
+            output_overrun_frames: frame_count_to_u64(frames - processed_frames),
+            ..GraphBlockIoStats::default()
+        };
+        for node in self
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.processor, Processor::Input))
+        {
+            let channels = node.kind.buffer_channels();
+            let processed_samples = processed_frames.saturating_mul(channels);
+            let requested_samples = frames.saturating_mul(channels);
+            let Some(input) = inputs.iter().find(|input| input.node_id == node.id) else {
+                stats.input_underrun_frames = stats
+                    .input_underrun_frames
+                    .saturating_add(frame_count_to_u64(processed_frames));
+                continue;
+            };
+            if input.samples.len() < processed_samples {
+                let missing_samples = processed_samples - input.samples.len();
+                let missing_frames = missing_samples.saturating_add(channels - 1) / channels;
+                stats.input_underrun_frames = stats
+                    .input_underrun_frames
+                    .saturating_add(frame_count_to_u64(missing_frames));
+            }
+            if input.samples.len() > requested_samples {
+                let excess_samples = input.samples.len() - requested_samples;
+                let excess_frames = excess_samples.saturating_add(channels - 1) / channels;
+                stats.input_overrun_frames = stats
+                    .input_overrun_frames
+                    .saturating_add(frame_count_to_u64(excess_frames));
+            }
+        }
+        Ok(stats)
+    }
+
+    fn process_inner(
+        &mut self,
+        inputs: &[GraphInput<'_>],
+        output_node_id: &str,
+        frames: usize,
+        output: &mut [f32],
+        tolerate_input_lengths: bool,
+    ) -> Result<(), GraphExecutionError> {
         if frames > self.max_frames {
             return Err(GraphExecutionError::InvalidMaxFrames);
         }
@@ -281,7 +376,7 @@ impl GraphProcessor {
                 return Err(GraphExecutionError::NotInputNode(input.node_id.to_owned()));
             }
             let expected_len = frames * self.nodes[node_index].kind.buffer_channels();
-            if input.samples.len() != expected_len {
+            if !tolerate_input_lengths && input.samples.len() != expected_len {
                 return Err(GraphExecutionError::BufferLengthMismatch {
                     node: input.node_id.to_owned(),
                 });
@@ -304,15 +399,28 @@ impl GraphProcessor {
             let input_sources = node.input_sources.as_slice();
             match &mut node.processor {
                 Processor::Input => {
-                    let input = inputs
-                        .iter()
-                        .find(|input| input.node_id == node_id)
-                        .ok_or_else(|| GraphExecutionError::MissingInputData(node_id.to_owned()))?;
-                    for (destination, source) in buffers[node_index][..output_len]
-                        .iter_mut()
-                        .zip(input.samples.iter().copied())
-                    {
-                        *destination = if source.is_finite() { source } else { 0.0 };
+                    if let Some(input) = inputs.iter().find(|input| input.node_id == node_id) {
+                        if tolerate_input_lengths {
+                            let copied_samples = input.samples.len().min(output_len);
+                            for (destination, source) in buffers[node_index][..copied_samples]
+                                .iter_mut()
+                                .zip(input.samples.iter().copied())
+                            {
+                                *destination = if source.is_finite() { source } else { 0.0 };
+                            }
+                            buffers[node_index][copied_samples..output_len].fill(0.0);
+                        } else {
+                            for (destination, source) in buffers[node_index][..output_len]
+                                .iter_mut()
+                                .zip(input.samples.iter().copied())
+                            {
+                                *destination = if source.is_finite() { source } else { 0.0 };
+                            }
+                        }
+                    } else if tolerate_input_lengths {
+                        buffers[node_index][..output_len].fill(0.0);
+                    } else {
+                        return Err(GraphExecutionError::MissingInputData(node_id.to_owned()));
                     }
                 }
                 Processor::Gain(processor) => {
@@ -381,7 +489,7 @@ impl GraphProcessor {
             .ok_or(GraphControlError::UnknownNodeIndex(node_index))?;
         match (&mut node.processor, update) {
             (Processor::Gain(processor), EngineParameterUpdate::GainDb(gain_db)) => {
-                *processor = GainProcessor::from_db(gain_db)?;
+                processor.set_gain_db(gain_db)?;
                 Ok(())
             }
             (Processor::Mute(processor), EngineParameterUpdate::Muted(muted)) => {
@@ -429,7 +537,7 @@ impl GraphProcessor {
                 expected: "Gain",
             });
         };
-        *processor = GainProcessor::from_db(gain_db)?;
+        processor.set_gain_db(gain_db)?;
         Ok(())
     }
 
@@ -478,6 +586,30 @@ impl GraphProcessor {
         Ok(processor.reading())
     }
 
+    pub(crate) fn telemetry_node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub(crate) fn telemetry_meter_reading(&self, node_index: usize) -> Option<MeterReading> {
+        match &self.nodes.get(node_index)?.processor {
+            Processor::Meter(processor) => Some(processor.reading()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn telemetry_node_activity(
+        &self,
+        node_index: usize,
+        frames: usize,
+    ) -> Option<MeterReading> {
+        let node = self.nodes.get(node_index)?;
+        let channels = node.kind.buffer_channels();
+        let sample_count = frames.min(self.max_frames).saturating_mul(channels);
+        Some(MeterReading::from_samples(
+            self.buffers.get(node_index)?.get(..sample_count)?,
+        ))
+    }
+
     pub fn set_limiter_parameters(
         &mut self,
         node_id: &str,
@@ -513,7 +645,11 @@ impl GraphProcessor {
 fn make_processor(node: &GraphNode, sample_rate_hz: f32) -> Result<Processor, GraphExecutionError> {
     Ok(match node.kind {
         NodeKind::Input { .. } => Processor::Input,
-        NodeKind::Gain { gain_db, .. } => Processor::Gain(GainProcessor::from_db(gain_db)?),
+        NodeKind::Gain { channels, gain_db } => Processor::Gain(GainProcessor::smoothed_from_db(
+            gain_db,
+            sample_rate_hz,
+            channels.count(),
+        )?),
         NodeKind::Mute { muted, .. } => Processor::Mute(MuteProcessor::new(muted)),
         NodeKind::Eq { channels, bands } => Processor::Eq(ParametricEqProcessor::new(
             sample_rate_hz,
@@ -535,6 +671,10 @@ fn make_processor(node: &GraphNode, sample_rate_hz: f32) -> Result<Processor, Gr
         NodeKind::ChannelMapper => Processor::ChannelMapper(ChannelMapperProcessor),
         NodeKind::Output { .. } => Processor::Output,
     })
+}
+
+fn frame_count_to_u64(frames: usize) -> u64 {
+    u64::try_from(frames).unwrap_or(u64::MAX)
 }
 
 fn missing_input(node_id: &str, slot: usize) -> GraphExecutionError {
@@ -758,7 +898,15 @@ mod tests {
         let mut output = [0.0; 2];
         processor.set_gain_db("gain", 6.0206).unwrap();
         processor.process(&inputs, "out", 2, &mut output).unwrap();
-        assert!((output[0] - 0.5).abs() < 0.0001);
+        assert!(output[0] > 0.25 && output[0] < 0.5);
+        for _ in 1..120 {
+            processor.process(&inputs, "out", 2, &mut output).unwrap();
+        }
+        assert!(
+            (output[1] - 1.0).abs() < 0.0001,
+            "gain ramp ended at {} instead of 1.0",
+            output[1]
+        );
         processor.set_muted("mute", true).unwrap();
         processor.process(&inputs, "out", 2, &mut output).unwrap();
         assert_eq!(output, [0.0, 0.0]);

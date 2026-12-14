@@ -1,15 +1,21 @@
+use crate::engine_control::{EngineService, EngineStartRequest, EngineStatusResponse};
 use serde::Serialize;
+use tauri::State;
 
 mod audio_capture;
 pub mod audio_engine;
 mod audio_format;
 mod audio_output;
+pub mod audio_runtime;
+pub mod audio_thread;
 pub mod control_queue;
 pub mod dsp;
+pub mod engine_control;
 pub mod graph;
 pub mod graph_activation;
 pub mod graph_executor;
 pub mod project;
+pub mod telemetry;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +90,50 @@ async fn test_audio_output(endpoint_id: String) -> Result<audio_output::OutputTe
         let _ = endpoint_id;
         Err("Audio output testing is supported on Windows only".into())
     }
+}
+
+#[tauri::command]
+async fn start_audio_engine(
+    state: State<'_, EngineService>,
+    request: EngineStartRequest,
+) -> Result<EngineStatusResponse, String> {
+    let service = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.start(request))
+        .await
+        .map_err(|error| format!("Audio engine start task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn stop_audio_engine(
+    state: State<'_, EngineService>,
+) -> Result<EngineStatusResponse, String> {
+    let service = state.inner().clone();
+    let Some(worker) = service.begin_stop()? else {
+        return service.status();
+    };
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        worker
+            .join()
+            .map(|stopped| {
+                let result = stopped.stream_result;
+                drop(stopped.engine.stop());
+                result
+            })
+            .map_err(|error| error.to_string())
+    })
+    .await;
+    match joined {
+        Ok(result) => service.complete_stop(result.and_then(|result| result))?,
+        Err(error) => {
+            service.complete_stop(Err(format!("Audio engine stop task failed: {error}")))?
+        }
+    }
+    service.status()
+}
+
+#[tauri::command]
+fn audio_engine_status(state: State<'_, EngineService>) -> Result<EngineStatusResponse, String> {
+    state.status()
 }
 
 #[cfg(windows)]
@@ -267,12 +317,16 @@ mod windows_audio {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(EngineService::default())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             list_audio_devices,
             test_microphone,
             test_system_loopback,
-            test_audio_output
+            test_audio_output,
+            start_audio_engine,
+            stop_audio_engine,
+            audio_engine_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -7,7 +7,7 @@ type AudioDevice = { id: string; name: string; direction: 'input' | 'output'; st
 type EndpointAudioFormat = { sampleRate: number; channels: number; bitsPerSample: number; validBitsPerSample: number; blockAlign: number; encoding: 'pcm' | 'ieeeFloat'; channelMask?: number };
 type MicrophoneTestResult = EndpointAudioFormat & { packets: number; frames: number; silentPackets: number; discontinuities: number; elapsedMs: number };
 type OutputTestResult = EndpointAudioFormat & { framesSubmitted: number; toneHz: number; peakDbfs: number; elapsedMs: number };
-type Props = { node?: GraphNode; onChange: (id: string, patch: Partial<GraphData>) => void };
+type Props = { node?: GraphNode; onChange: (id: string, patch: Partial<GraphData>) => void; engineRunning: boolean };
 const bandNames = ['Low', 'Mid', 'High'];
 const formatDb = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)} dB`;
 const formatEndpointAudio = (format: EndpointAudioFormat) => `${format.sampleRate.toLocaleString()} Hz · ${format.channels} ch · ${format.bitsPerSample}-bit${format.validBitsPerSample !== format.bitsPerSample ? ` (${format.validBitsPerSample} valid)` : ''} ${format.encoding === 'ieeeFloat' ? 'IEEE float' : 'PCM'}`;
@@ -237,7 +237,7 @@ function DevicePicker({ node, devices, deviceStatus, deviceLoading, refreshDevic
   </div>;
 }
 
-export default function Inspector({ node, onChange }: Props) {
+export default function Inspector({ node, onChange, engineRunning }: Props) {
   const [activeBand, setActiveBand] = useState(1);
   const [devices, setDevices] = useState<AudioDevice[]>([]);
   const [deviceStatus, setDeviceStatus] = useState('Loading Windows audio devices…');
@@ -251,7 +251,7 @@ export default function Inspector({ node, onChange }: Props) {
       .finally(() => setDeviceLoading(false));
   }, []);
   useEffect(() => { refreshDevices(); }, [refreshDevices]);
-  if (!node) return <aside className="inspector"><div className="inspector-hero"><span className="panel-title">Inspector</span></div><div className="inspector-empty">Select a node to inspect its ports and settings.</div></aside>;
+  if (!node) return <aside className="inspector"><div className="inspector-hero"><div className="inspector-heading"><span>Inspector · Local state</span></div></div><div className="inspector-empty">Select a node to inspect its ports and settings.</div></aside>;
   const { data } = node;
   const isProcessor = ['gain', 'eq', 'mute', 'pan', 'limiter'].includes(data.kind);
   const bands = data.bands ?? defaultBands();
@@ -259,12 +259,12 @@ export default function Inspector({ node, onChange }: Props) {
   const deviceDirection = data.kind === 'microphone' ? 'input' : data.kind === 'system' || data.kind === 'output' ? 'output' : null;
   const setBand = (patch: Partial<Band>) => onChange(node.id, { bands: bands.map((item, index) => index === activeBand ? { ...item, ...patch } : item) });
   return <aside className="inspector" aria-label="Node inspector">
-    <div className="inspector-hero"><span className="inspector-number">{String(data.number).padStart(2, '0')}</span><div className="inspector-heading"><strong>{data.label}</strong><span>{data.subtitle}</span></div></div>
-    {isProcessor && <div className="inspector-actions"><button className={`toggle ${data.bypass ? 'active' : ''}`} onClick={() => onChange(node.id, { bypass: !data.bypass })} aria-pressed={!!data.bypass}>Bypass: {data.bypass ? 'On' : 'Off'}</button><button className="text-button" onClick={() => onChange(node.id, { bypass: false, ...(data.kind === 'eq' ? { bands: defaultBands() } : {}), ...(data.kind === 'gain' ? { gain: 0 } : {}) })}>Reset</button></div>}
+    <div className="inspector-hero"><div className="inspector-heading"><span className="inspector-kicker">Inspector · Local state</span><strong title={data.label}>{data.label}</strong><span className="inspector-subtitle">{data.subtitle}</span></div></div>
+    {isProcessor && <div className="inspector-actions"><button className={`toggle ${data.bypass ? 'active' : ''}`} onClick={() => onChange(node.id, { bypass: !data.bypass })} aria-pressed={!!data.bypass} aria-label={`Bypass processing: ${data.bypass ? 'on' : 'off'}`} title="Bypass DSP processing while keeping the route connected">{data.bypass ? 'Ⅱ  Bypass on' : '▷  Bypass off'}</button><button className="text-button" onClick={() => onChange(node.id, { bypass: false, ...(data.kind === 'eq' ? { bands: defaultBands() } : {}), ...(data.kind === 'gain' ? { gain: 0 } : {}) })}>Reset</button></div>}
     {data.kind === 'eq' && <section className="inspector-section"><div className="section-label"><span>Filter response</span><span className="accent-pink">20 Hz — 20 kHz</span></div><EqPlot bands={bands} bypass={!!data.bypass} /><div className="band-tabs" role="group" aria-label="EQ band">{bandNames.map((name, index) => <button key={name} className={index === activeBand ? 'active' : ''} onClick={() => setActiveBand(index)} aria-pressed={index === activeBand}>{name}</button>)}</div><Slider label="Frequency" value={band.freq} display={`${band.freq} Hz`} min={40} max={16000} onChange={(freq) => setBand({ freq })} /><Slider label="Gain" value={band.gain} display={formatDb(band.gain)} min={-12} max={12} step={0.1} onChange={(gain) => setBand({ gain })} /><Slider label="Q factor" value={band.q} display={band.q.toFixed(2)} min={0.3} max={8} step={0.05} onChange={(q) => setBand({ q })} /></section>}
     {data.kind === 'gain' && <section className="inspector-section"><div className="section-label"><span>Output gain</span><span>−48 to +12 dB</span></div><Slider label="Level" value={data.gain ?? 0} display={formatDb(data.gain ?? 0)} min={-48} max={12} step={0.5} onChange={(gain) => onChange(node.id, { gain })} /></section>}
     {data.device && <section className="inspector-section"><div className="section-label"><span>Device assignment</span><span>{deviceDirection === 'input' ? 'Input' : 'Output'}</span></div>{deviceDirection ? <DevicePicker key={node.id} node={node} devices={devices} deviceStatus={deviceStatus} deviceLoading={deviceLoading} refreshDevices={refreshDevices} onChange={onChange} /> : <div className="device-field">{data.device}</div>}</section>}
-    {!data.device && data.kind !== 'gain' && data.kind !== 'eq' && <section className="inspector-section"><div className="section-label">Configuration</div><div className="device-field">{data.kind === 'mapper' ? 'Mono → stereo' : data.kind === 'mixer' ? 'Two stereo inputs' : 'Editor preview'}</div><p className="inspector-hint">This node is available for graph editing. Audio processing is not active.</p></section>}
+    {!data.device && data.kind !== 'gain' && data.kind !== 'eq' && <section className="inspector-section"><div className="section-label">Configuration</div><div className="device-field">{data.kind === 'mapper' ? 'Mono → stereo' : data.kind === 'mixer' ? 'Two stereo inputs' : 'Editor preview'}</div><p className="inspector-hint">{engineRunning ? 'Live output peak and RMS levels appear on this node while signal is present.' : 'This node is available for graph editing. Start the engine to process its route.'}</p></section>}
     <div className="inspector-io"><span>In: {data.kind === 'mixer' ? '2 × stereo' : data.input ?? '—'}</span><span className="io-arrow">→</span><span>Out: {data.output ?? '—'}</span></div>
   </aside>;
 }

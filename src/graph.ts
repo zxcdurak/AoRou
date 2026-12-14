@@ -62,8 +62,8 @@ export function makeNode(kind: Kind, number: number, position: { x: number; y: n
 const initialKinds: Kind[] = ['microphone', 'mapper', 'gain', 'eq', 'output'];
 export function exampleGraph(): Graph {
   const positions = [
-    { x: 40, y: 80 }, { x: 320, y: 80 }, { x: 600, y: 80 },
-    { x: 320, y: 320 }, { x: 600, y: 320 },
+    { x: 40, y: 80 }, { x: 300, y: 80 }, { x: 560, y: 80 },
+    { x: 560, y: 320 }, { x: 820, y: 320 },
   ];
   const nodes = initialKinds.map((kind, index) => makeNode(kind, index + 1, positions[index]));
   nodes[3].selected = true;
